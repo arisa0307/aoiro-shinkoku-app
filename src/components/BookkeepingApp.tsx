@@ -30,6 +30,7 @@ import {
 } from "@/lib/storage";
 import AssetsPanel from "./AssetsPanel";
 import EntryForm from "./EntryForm";
+import GuidePanel from "./GuidePanel";
 import JournalTable from "./JournalTable";
 import LedgerPanel from "./LedgerPanel";
 import SettingsPanel, { ProfileFields } from "./SettingsPanel";
@@ -37,9 +38,10 @@ import StatementsPanel from "./StatementsPanel";
 import TaxPanel from "./TaxPanel";
 import { Card, Note, PrimaryButton } from "./ui";
 
-type Tab = "entry" | "ledger" | "assets" | "statements" | "tax" | "settings";
+type Tab = "guide" | "entry" | "ledger" | "assets" | "statements" | "tax" | "settings";
 
 const TABS: { value: Tab; label: string }[] = [
+  { value: "guide", label: "申告ガイド" },
   { value: "entry", label: "入力・仕訳帳" },
   { value: "ledger", label: "総勘定元帳" },
   { value: "assets", label: "固定資産" },
@@ -144,6 +146,7 @@ export default function BookkeepingApp() {
     await saveProfile(setupProfile);
     setProfile(setupProfile);
     setYear(setupProfile.currentYear);
+    setTab("guide");
   }
 
   async function handleDelete(transaction: TransactionWithEntries) {
@@ -251,6 +254,19 @@ export default function BookkeepingApp() {
         )}
 
         <div className="mt-6">
+          {tab === "guide" && (
+            <Card title={`${year}年分 申告ガイド`}>
+              <GuidePanel
+                year={year}
+                profile={profile}
+                yearSettings={yearSettings}
+                statements={statements}
+                tax={tax}
+                onOpenTab={setTab}
+              />
+            </Card>
+          )}
+
           {tab === "entry" && (
             <div className="grid gap-6 lg:grid-cols-[420px_1fr]">
               <Card title="入力">

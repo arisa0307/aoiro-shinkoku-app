@@ -154,3 +154,17 @@ export async function printToPdf(name: string) {
   window.print();
   return null;
 }
+
+// 申告ガイドのチェック状況（年分ごと）
+export async function loadGuideProgress(year: number) {
+  return (await readJson<string[]>(`guide:${year}`)) ?? [];
+}
+
+export async function saveGuideProgress(year: number, done: string[]) {
+  await getDb().setSetting(`guide:${year}`, JSON.stringify(done));
+}
+
+export function openExternal(url: string) {
+  // Electron側で外部のブラウザに渡す（main.ts の setWindowOpenHandler）
+  window.open(url, "_blank", "noopener");
+}
