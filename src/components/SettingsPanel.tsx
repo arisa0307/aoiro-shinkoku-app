@@ -20,7 +20,7 @@ export function ProfileFields({
     <div className="space-y-4">
       <Field
         label="青色申告特別控除"
-        hint="65万円：e-Taxで提出し、複式簿記の帳簿と貸借対照表をつける。55万円：紙で提出。10万円：簡易な帳簿だけの場合。"
+        hint="2027年分から区分が変わります。75万円は優良な電子帳簿（訂正・削除の履歴が残る会計ソフト）などの条件が加わり、このアプリだけでは満たせません。紙で提出すると、2026年分までは55万円、2027年分からは10万円になります。"
       >
         <select
           className={inputClass}
@@ -29,9 +29,10 @@ export function ProfileFields({
             update({ blueDeductionType: Number(event.target.value) as BlueDeductionType })
           }
         >
-          <option value={65}>65万円（e-Taxで提出）</option>
-          <option value={55}>55万円（紙で提出）</option>
-          <option value={10}>10万円</option>
+          <option value={65}>e-Taxで提出（65万円）</option>
+          <option value={55}>紙で提出（2026年分まで55万円、2027年分から10万円）</option>
+          <option value={75}>優良な電子帳簿などを使う（2027年分から75万円）</option>
+          <option value={10}>簡易な帳簿（10万円）</option>
         </select>
       </Field>
       <Toggle

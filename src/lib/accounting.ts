@@ -476,7 +476,7 @@ export function calculateTax({
   profile: ProfileSettings;
   yearSettings: YearSettings;
 }) {
-  const blueMax = blueDeductionAmount(profile.blueDeductionType);
+  const blueMax = blueDeductionAmount(profile.blueDeductionType, year);
   const incomeBeforeBlue = statements.incomeBeforeBlue;
   const blueApplied = incomeBeforeBlue > 0 ? Math.min(blueMax, incomeBeforeBlue) : 0;
   const businessIncome = businessIncomeAfter(incomeBeforeBlue, blueMax);

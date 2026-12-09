@@ -175,7 +175,7 @@ export default function StatementsPanel({
           </div>
         </div>
         <p className="mt-3 text-xs leading-5 text-slate-500">
-          青色申告特別控除65万円（e-Taxで提出する場合）と55万円は、貸借対照表の添付が条件です。
+          青色申告特別控除の65万円・55万円・75万円は、貸借対照表の添付が条件です。
         </p>
       </section>
 

@@ -329,3 +329,13 @@ test("青色控除を使い切っていないときの残り売上", () => {
     -300_000 + -120_000,
   );
 });
+
+test("青色申告特別控除の区分（令和9年分から再編）", async () => {
+  const { blueDeductionAmount } = await import("../src/lib/tax");
+  assert.equal(blueDeductionAmount(65, 2026), 650_000);
+  assert.equal(blueDeductionAmount(55, 2026), 550_000);
+  assert.equal(blueDeductionAmount(75, 2026), 650_000);
+  assert.equal(blueDeductionAmount(55, 2027), 100_000);
+  assert.equal(blueDeductionAmount(65, 2027), 650_000);
+  assert.equal(blueDeductionAmount(75, 2027), 750_000);
+});

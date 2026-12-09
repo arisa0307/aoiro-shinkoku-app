@@ -3,9 +3,19 @@
 // 扶養親族の所得要件58万円、特定親族特別控除の創設）、
 // 19歳以上23歳未満の被扶養者の年間収入要件150万円（令和7年10月1日以降の認定）。
 
-export type BlueDeductionType = 65 | 55 | 10;
+// 青色申告特別控除の選び方
+// 75：複式簿記＋e-Tax＋優良な電子帳簿またはデジタルシームレス保存（令和9年分以後）
+// 65：複式簿記＋e-Tax（令和8年分までは優良な電子帳簿でも可）
+// 55：複式簿記＋書面提出（令和8年分まで。令和9年分以後は10万円）
+// 10：簡易な帳簿
+export type BlueDeductionType = 75 | 65 | 55 | 10;
 
-export function blueDeductionAmount(type: BlueDeductionType) {
+export function blueDeductionAmount(type: BlueDeductionType, year: number) {
+  if (year >= 2027) {
+    if (type === 55) return 100_000;
+    return type * 10_000;
+  }
+  if (type === 75) return 650_000;
   return type * 10_000;
 }
 
