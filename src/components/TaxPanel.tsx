@@ -2,6 +2,7 @@
 
 import { manYen, yen, type ProfileSettings, type TaxSummary } from "@/lib/accounting";
 import { salaryDeductionMinimum } from "@/lib/tax";
+import type { Wall, WallStatus } from "@/lib/walls";
 import { Note } from "./ui";
 
 function amountText(remaining: number | null) {
@@ -10,27 +11,40 @@ function amountText(remaining: number | null) {
   return { text: `あと${manYen(remaining)}`, danger: remaining < 100_000 };
 }
 
-function LineCard({
-  title,
-  limitLabel,
-  remainingSales,
-  remainingSalary,
-  description,
-}: {
-  title: string;
-  limitLabel: string;
-  remainingSales: number;
-  remainingSalary: number | null;
-  description: string;
-}) {
-  const sales = amountText(remainingSales);
-  const salary = amountText(remainingSalary);
+const statusStyle: Record<WallStatus, { label: string; className: string }> = {
+  over: { label: "超えています", className: "border-red-300 bg-red-50" },
+  "will-exceed": { label: "このペースだと超えそう", className: "border-amber-300 bg-amber-50" },
+  near: { label: "あと少し", className: "border-amber-200 bg-amber-50" },
+  ok: { label: "余裕あり", className: "border-slate-200 bg-white" },
+};
 
+function WallCard({ wall }: { wall: Wall }) {
+  const sales = amountText(wall.remainingSales);
+  const salary = amountText(wall.remainingSalary);
+  const style = statusStyle[wall.status];
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5">
-      <div className="flex items-start justify-between gap-3">
-        <h3 className="text-base font-semibold text-slate-950">{title}</h3>
-        <span className="whitespace-nowrap text-xs text-slate-500">{limitLabel}</span>
+    <div className={`rounded-2xl border p-5 ${style.className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full bg-slate-900 px-2 py-0.5 text-xs font-semibold text-white">
+            {wall.who}
+          </span>
+          <h4 className="text-base font-semibold text-slate-950">{wall.title}</h4>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-slate-500">{wall.limitLabel}</span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+              wall.status === "over"
+                ? "bg-red-600 text-white"
+                : wall.status === "ok"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-amber-500 text-white"
+            }`}
+          >
+            {style.label}
+          </span>
+        </div>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-3">
         <div>
@@ -46,7 +60,10 @@ function LineCard({
           </p>
         </div>
       </div>
-      <p className="mt-3 text-sm leading-6 text-slate-600">{description}</p>
+      <p className="mt-3 text-sm leading-6 text-slate-600">{wall.description}</p>
+      {wall.status !== "ok" && (
+        <p className="mt-2 text-sm font-semibold leading-6 text-red-700">超えると：{wall.consequence}</p>
+      )}
     </div>
   );
 }
@@ -55,10 +72,14 @@ export default function TaxPanel({
   year,
   tax,
   profile,
+  walls,
+  extraSales,
 }: {
   year: number;
   tax: TaxSummary;
   profile: ProfileSettings;
+  walls: Wall[];
+  extraSales: number;
 }) {
   const { lines, salary } = tax;
   const socialLimit = lines.socialInsurance.limit;
@@ -110,63 +131,29 @@ export default function TaxPanel({
         </p>
       </section>
 
-      {profile.showDependentBars ? (
-        <section className="space-y-4">
-          <h3 className="text-lg font-bold">扶養・税金のライン</h3>
-          <div className="grid gap-4 lg:grid-cols-3">
-            {tax.age.under16 ? (
-              <LineCard
-                title="親の扶養控除"
-                limitLabel="16歳未満"
-                remainingSales={lines.dependent.remainingSales}
-                remainingSalary={lines.dependent.remainingSalary}
-                description="16歳未満は親の所得税の扶養控除の対象外です（住民税の判定には関わります）。表示は合計所得の上限までの目安です。"
-              />
-            ) : tax.age.is19to22 ? (
-              <LineCard
-                title="親の所得税の控除が減らないライン"
-                limitLabel="合計所得85万円以下"
-                remainingSales={lines.specificFull.remainingSales}
-                remainingSalary={lines.specificFull.remainingSalary}
-                description={`${manYen(lines.dependent.limit)}までは扶養控除、85万円までは特定親族特別控除で、親は63万円の控除を受けられます。85万円を超えると段階的に減り、123万円を超えるとゼロになります。今の見込みでは${
-                  tax.totalIncome <= lines.dependent.limit
-                    ? "扶養控除の対象です"
-                    : tax.totalIncome <= lines.specificEnd.limit
-                      ? `特定親族特別控除の対象で、親の控除は${yen(lines.specificEnd.parentDeduction)}です`
-                      : "親の控除はありません"
-                }。`}
-              />
-            ) : (
-              <LineCard
-                title="親の扶養控除のライン"
-                limitLabel={`合計所得${manYen(lines.dependent.limit)}以下`}
-                remainingSales={lines.dependent.remainingSales}
-                remainingSalary={lines.dependent.remainingSalary}
-                description="超えると親の扶養控除（所得税・住民税）が受けられなくなります。"
-              />
-            )}
-            <LineCard
-              title="自分の所得税がかからないライン"
-              limitLabel={`合計所得${yen(lines.incomeTaxZero.limit)}まで`}
-              remainingSales={lines.incomeTaxZero.remainingSales}
-              remainingSalary={lines.incomeTaxZero.remainingSalary}
-              description="基礎控除と、設定した所得控除（勤労学生控除・社会保険料控除など）の範囲内なら所得税はかかりません。"
-            />
-            <LineCard
-              title="社会保険の扶養のライン"
-              limitLabel={`年間収入${manYen(socialLimit)}未満`}
-              remainingSales={lines.socialInsurance.remainingSales}
-              remainingSalary={lines.socialInsurance.remainingSalary}
-              description={`${
-                profile.socialInsuranceBasis === "revenue" ? "売上" : "売上 − 経費"
-              }・給与・通勤手当の合計（${yen(lines.socialInsurance.base)}）で見ています。判定のしかたは下の説明を読んでください。`}
-            />
-          </div>
+      <section className="space-y-4">
+        <h3 className="text-lg font-bold">収入の壁</h3>
+        <p className="text-sm text-slate-600">
+          あといくら稼ぐと超えるかを、近い順に並べています。
+          {extraSales > 0 &&
+            `今のペースだと、12月までに売上があと約${manYen(extraSales)}増える見込みで、それも含めて「超えそう」を判定しています。`}
+        </p>
+        <div className="grid gap-4 lg:grid-cols-2">
+          {walls.map((wall) => (
+            <WallCard key={wall.id} wall={wall} />
+          ))}
+        </div>
+        {!profile.showDependentBars && (
+          <Note>
+            親などの扶養に入っている場合は、設定タブで「扶養のラインを表示」をオンにすると、親の扶養と社会保険の扶養の壁も表示します。
+          </Note>
+        )}
           <p className="text-xs leading-5 text-slate-500">
             税金のラインでは、給与に給与所得控除（最低{manYen(salaryDeductionMinimum(year))}）があるため、同じ額を稼いでも業務委託の売上とバイト代で「あといくら」が変わります。
             業務委託の売上は、青色申告特別控除を使い切るまでは所得が増えません。
           </p>
 
+          {profile.showDependentBars && (
           <section className="rounded-2xl border border-slate-200 p-5 text-sm leading-7 text-slate-700">
             <h4 className="text-base font-bold text-slate-950">社会保険の扶養は何で判定されるか</h4>
             <p className="mt-2">
@@ -192,6 +179,7 @@ export default function TaxPanel({
               正確な扱いは、親の勤務先か加入先の健康保険に確認してください。
             </p>
           </section>
+          )}
 
           <Note tone="amber">
             {year}年分の基準で計算しています
@@ -205,11 +193,6 @@ export default function TaxPanel({
             {year >= 2028 && "2028年分以降の基準はまだ決まっていないため、2026・2027年分の基準で仮に計算しています。"}
           </Note>
         </section>
-      ) : (
-        <Note>
-          親などの扶養に入っている場合は、設定タブで「扶養のラインを表示」をオンにすると、あといくら稼げるかを表示します。
-        </Note>
-      )}
     </div>
   );
 }

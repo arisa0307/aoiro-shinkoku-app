@@ -15,6 +15,7 @@ import {
   type YearSettings,
 } from "@/lib/accounting";
 import type { FixedAsset } from "@/lib/depreciation";
+import { buildWalls, projectedExtraSales, wallWarnings } from "@/lib/walls";
 import {
   deleteTransaction,
   isDesktopApp,
@@ -55,7 +56,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "ledger", label: "総勘定元帳" },
   { value: "assets", label: "固定資産" },
   { value: "statements", label: "決算書" },
-  { value: "tax", label: "税金・扶養" },
+  { value: "tax", label: "税金・収入の壁" },
   { value: "filing", label: "e-Tax入力" },
   { value: "settings", label: "設定" },
 ];
@@ -127,6 +128,13 @@ export default function BookkeepingApp() {
       }),
     [year, statements, profile, yearSettings],
   );
+
+  const walls = useMemo(
+    () => buildWalls({ year, tax, profile: profile ?? DEFAULT_PROFILE, statements }),
+    [year, tax, profile, statements],
+  );
+  const warnings = wallWarnings(walls);
+  const extraSales = projectedExtraSales(statements, year);
 
   const journalWithAssets = useMemo(
     () => [...transactions, ...assetTransactions(assets, year)],
@@ -263,6 +271,43 @@ export default function BookkeepingApp() {
           </div>
         )}
 
+        {warnings.length > 0 && tab !== "tax" && (
+          <div
+            className={`mt-4 rounded-2xl border px-4 py-3 text-sm print:hidden ${
+              warnings.some((wall) => wall.status === "over" || wall.status === "will-exceed")
+                ? "border-red-200 bg-red-50 text-red-900"
+                : "border-amber-200 bg-amber-50 text-amber-900"
+            }`}
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-semibold">収入の壁に注意</p>
+                <ul className="mt-1 space-y-0.5">
+                  {warnings.slice(0, 3).map((wall) => (
+                    <li key={wall.id}>
+                      {wall.who === "親" ? "（親）" : ""}
+                      {wall.title}：
+                      {wall.status === "over"
+                        ? "超えています"
+                        : wall.status === "will-exceed"
+                          ? `このペースだと超えそう（あと${Math.max(0, Math.floor(wall.remainingSales / 10_000))}万円）`
+                          : `あと${Math.max(0, Math.floor(wall.remainingSales / 10_000))}万円`}
+                    </li>
+                  ))}
+                  {warnings.length > 3 && <li>ほか{warnings.length - 3}件</li>}
+                </ul>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 rounded-xl border border-current px-3 py-1.5 text-xs font-semibold"
+                onClick={() => setTab("tax")}
+              >
+                くわしく見る
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="mt-6">
           {tab === "guide" && (
             <Card title={`${year}年分 申告ガイド`}>
@@ -331,8 +376,8 @@ export default function BookkeepingApp() {
           )}
 
           {tab === "tax" && (
-            <Card title={`${year}年分 税金と扶養`}>
-              <TaxPanel year={year} tax={tax} profile={profile} />
+            <Card title={`${year}年分 税金と収入の壁`}>
+              <TaxPanel year={year} tax={tax} profile={profile} walls={walls} extraSales={extraSales} />
             </Card>
           )}
 

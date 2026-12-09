@@ -67,6 +67,20 @@ export function ProfileFields({
           year >= 2026 ? "89" : year === 2025 ? "85" : "75"
         }万円以下、仕事以外の所得が10万円以下なら使えます。専修学校・各種学校などは学校の証明書が必要です。`}
       />
+      <Field
+        label="住民税（均等割）がかからない所得の上限"
+        hint="住んでいる市区町村で決まっています。東京23区などは45万円です。市区町村のホームページの「住民税が非課税になる人」で確認できます。"
+      >
+        <select
+          className={inputClass}
+          value={profile.residentPerCapitaLimit ?? 450_000}
+          onChange={(event) => update({ residentPerCapitaLimit: Number(event.target.value) })}
+        >
+          <option value={450_000}>合計所得45万円以下（多くの市）</option>
+          <option value={415_000}>合計所得41万5千円以下</option>
+          <option value={380_000}>合計所得38万円以下</option>
+        </select>
+      </Field>
       <Toggle
         checked={profile.showDependentBars}
         onChange={(showDependentBars) => update({ showDependentBars })}

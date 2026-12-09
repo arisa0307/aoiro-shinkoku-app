@@ -507,3 +507,34 @@ test("勤労学生控除の所得要件（令和8年分は89万円以下、年�
   assert.equal(at(1_630_000).studentDeduction, 270_000); // 給与所得89万円
   assert.equal(at(1_640_000).studentDeduction, 0);
 });
+
+test("収入の壁と警告", async () => {
+  const { buildWalls, projectedExtraSales } = await import("../src/lib/walls");
+  const transactions = [
+    tx("1", "2026-01-31", "income", [
+      { side: "debit", account_name: "普通預金", amount: 600_000 },
+      { side: "credit", account_name: "売上高", amount: 600_000 },
+    ]),
+  ];
+  const statements = calculateStatements({ transactions, assets: [], year: 2026, openingBalances: {} });
+  const profile = { ...DEFAULT_PROFILE, showDependentBars: true, isStudent: true, birthDate: "2005-04-01" };
+  const yearSettings = { ...DEFAULT_YEAR_SETTINGS, salary: 600_000 };
+  const tax = calculateTax({ year: 2026, statements, profile, yearSettings });
+  // 事業所得0（青色控除65万円の範囲内）、給与所得0 → 合計所得0
+  assert.equal(tax.totalIncome, 0);
+  const walls = buildWalls({ year: 2026, tax, profile, statements, today: new Date(2027, 1, 1) });
+  const byId = Object.fromEntries(walls.map((wall) => [wall.id, wall]));
+  // 住民税：合計所得45万円まで。売上なら青色控除の残り5万円＋45万円
+  assert.equal(byId["resident-per-capita"].remainingSales, 500_000);
+  assert.equal(byId["resident-per-capita"].title, "住民税がかからない");
+  // 社会保険：売上60万＋給与60万＝120万 → 150万円未満まで あと299,999円
+  assert.equal(byId["social-insurance"].remainingSales, 299_999);
+  assert.equal(byId["social-insurance"].status, "ok");
+  assert.ok(byId["specific-end"]);
+  // 近い順
+  assert.equal(walls[0].id, "social-insurance");
+  // 6月時点でこのペースなら：売上60万円 ÷ 6か月 × 残り6か月 = 60万円増える → 社会保険は超えそう
+  assert.equal(projectedExtraSales(statements, 2026, new Date(2026, 5, 15)), 600_000);
+  const midYear = buildWalls({ year: 2026, tax, profile, statements, today: new Date(2026, 5, 15) });
+  assert.equal(midYear.find((wall) => wall.id === "social-insurance")!.status, "will-exceed");
+});

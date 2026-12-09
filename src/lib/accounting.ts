@@ -60,6 +60,7 @@ export type ProfileSettings = {
   age19to22: boolean; // 生年月日が未入力のときだけ使う（旧設定）
   isStudent: boolean;
   socialInsuranceBasis: "revenue" | "income";
+  residentPerCapitaLimit: number; // 住民税の均等割がかからない合計所得の上限（市区町村で45万・41.5万・38万）
 };
 
 export type YearSettings = {
@@ -82,6 +83,7 @@ export const DEFAULT_PROFILE: ProfileSettings = {
   age19to22: false,
   isStudent: false,
   socialInsuranceBasis: "income",
+  residentPerCapitaLimit: 450_000,
 };
 
 export const DEFAULT_YEAR_SETTINGS: YearSettings = {
@@ -667,6 +669,27 @@ export function calculateTax({
         limit: incomeTaxZeroLimit,
         remainingSales: remaining(incomeTaxZeroLimit),
         remainingSalary: remainingSalary(incomeTaxZeroLimit),
+      },
+      // 住民税（翌年度の分）。所得割は全国共通で45万円、均等割は市区町村で違う。
+      // 18歳未満（未成年者）は合計所得135万円以下なら住民税がかからない
+      residentIncomeSplit: {
+        limit: (age.age !== null && age.age < 18) ? 1_350_000 : 450_000,
+        remainingSales: remaining((age.age !== null && age.age < 18) ? 1_350_000 : 450_000),
+        remainingSalary: remainingSalary((age.age !== null && age.age < 18) ? 1_350_000 : 450_000),
+      },
+      residentPerCapita: {
+        limit: (age.age !== null && age.age < 18) ? 1_350_000 : profile.residentPerCapitaLimit ?? 450_000,
+        remainingSales: remaining(
+          (age.age !== null && age.age < 18) ? 1_350_000 : profile.residentPerCapitaLimit ?? 450_000,
+        ),
+        remainingSalary: remainingSalary(
+          (age.age !== null && age.age < 18) ? 1_350_000 : profile.residentPerCapitaLimit ?? 450_000,
+        ),
+      },
+      workingStudent: {
+        limit: studentLimit,
+        remainingSales: remaining(studentLimit),
+        remainingSalary: remainingSalary(studentLimit),
       },
       socialInsurance: {
         limit: socialLimit,
