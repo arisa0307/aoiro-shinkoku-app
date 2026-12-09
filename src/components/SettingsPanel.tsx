@@ -101,6 +101,12 @@ export default function SettingsPanel({
   const toText = (settings: YearSettings) => ({
     salary: String(settings.salary || ""),
     salaryWithholding: String(settings.salaryWithholding || ""),
+    salaryMonthlyEstimate: String(settings.salaryMonthlyEstimate || ""),
+    commuteMonthly: String(settings.commuteMonthly || ""),
+    months: Array.from({ length: 12 }, (_, i) => {
+      const value = settings.salaryMonths?.[i];
+      return value === null || value === undefined ? "" : String(value);
+    }),
     socialInsuranceDeduction: String(settings.socialInsuranceDeduction || ""),
     lifeInsuranceDeduction: String(settings.lifeInsuranceDeduction || ""),
     otherDeductions: String(settings.otherDeductions || ""),
@@ -120,6 +126,9 @@ export default function SettingsPanel({
     await onYearSettingsSave({
       salary: toInt(draft.salary),
       salaryWithholding: toInt(draft.salaryWithholding),
+      salaryMonthlyEstimate: toInt(draft.salaryMonthlyEstimate),
+      commuteMonthly: toInt(draft.commuteMonthly),
+      salaryMonths: draft.months.map((value) => (value === "" ? null : toInt(value))),
       socialInsuranceDeduction: toInt(draft.socialInsuranceDeduction),
       lifeInsuranceDeduction: toInt(draft.lifeInsuranceDeduction),
       otherDeductions: toInt(draft.otherDeductions),
@@ -166,7 +175,7 @@ export default function SettingsPanel({
     }
   }
 
-  const textField = (key: Exclude<keyof typeof draft, "opening">, label: string, hint?: string) => (
+  const textField = (key: Exclude<keyof typeof draft, "opening" | "months">, label: string, hint?: string) => (
     <Field label={label} hint={hint}>
       <MoneyInput
         value={draft[key]}
@@ -188,9 +197,46 @@ export default function SettingsPanel({
 
       <Card title={`${year}年の設定`}>
         <div className="space-y-4">
-          <p className="text-sm font-semibold text-slate-700">給与（アルバイト・会社員の給料）</p>
-          {textField("salary", "給与収入", "源泉徴収票の「支払金額」。複数ある場合は合計")}
-          {textField("salaryWithholding", "給与の源泉徴収税額", "源泉徴収票の「源泉徴収税額」")}
+          <p className="text-sm font-semibold text-slate-700">給与（雇用されているバイト・会社員の給料）</p>
+          <p className="text-xs leading-5 text-slate-500">
+            年の途中は、給与明細の支給額を月ごとに入れ、まだ支給されていない月は「月の見込み額」で補います。
+            年明けに源泉徴収票が届いたら、支払金額を入れるとそちらを優先します。
+            バイト先が複数ある場合は合計してください。
+          </p>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {draft.months.map((value, index) => (
+              <label key={index} className="block text-xs">
+                <span className="text-slate-600">{index + 1}月支給</span>
+                <input
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-2 text-sm"
+                  inputMode="numeric"
+                  value={value}
+                  placeholder="未入力"
+                  onChange={(event) => {
+                    const next = [...draft.months];
+                    next[index] = event.target.value.replace(/[^\d]/g, "");
+                    setDraft((current) => ({ ...current, months: next }));
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          {textField(
+            "salaryMonthlyEstimate",
+            "まだ入力していない月の見込み額（月額）",
+            "シフトや労働条件通知書から見込む1か月の支給額。交通費は含めない",
+          )}
+          {textField(
+            "commuteMonthly",
+            "通勤手当（月額）",
+            "所得税はかかりませんが、社会保険の扶養の判定では収入に入ります",
+          )}
+          {textField(
+            "salary",
+            "源泉徴収票の支払金額（確定したら）",
+            "入れると月ごとの入力より優先します。複数ある場合は合計",
+          )}
+          {textField("salaryWithholding", "給与の源泉徴収税額", "源泉徴収票の「源泉徴収税額」。年の途中は給与明細の所得税の合計")}
           <p className="pt-2 text-sm font-semibold text-slate-700">所得控除</p>
           {textField(
             "socialInsuranceDeduction",

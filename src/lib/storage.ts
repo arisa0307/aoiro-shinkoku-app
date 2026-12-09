@@ -45,7 +45,12 @@ export async function saveProfile(profile: ProfileSettings) {
 
 export async function loadYearSettings(year: number): Promise<YearSettings> {
   const stored = await readJson<Partial<YearSettings>>(`year:${year}`);
-  return { ...DEFAULT_YEAR_SETTINGS, ...stored, openingBalances: { ...stored?.openingBalances } };
+  return {
+    ...DEFAULT_YEAR_SETTINGS,
+    ...stored,
+    openingBalances: { ...stored?.openingBalances },
+    salaryMonths: Array.from({ length: 12 }, (_, i) => stored?.salaryMonths?.[i] ?? null),
+  };
 }
 
 export async function saveYearSettings(year: number, settings: YearSettings) {

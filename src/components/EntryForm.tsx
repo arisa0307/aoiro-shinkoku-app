@@ -378,6 +378,7 @@ export default function EntryForm({
 
       <div className="mt-6 rounded-2xl bg-slate-50 p-4">
         <h3 className="font-semibold">この仕訳になります</h3>
+        <p className="mt-1 text-xs text-slate-500">帳簿の書き方です。アプリが自動で作るので、確認だけで大丈夫です。</p>
         <div className="mt-3 space-y-2 text-sm">
           {entries.length === 0 && <p className="text-slate-500">金額を入力してください。</p>}
           {entries.map((entry, index) => (

@@ -12,7 +12,14 @@ import { filingPeriod, LINKS } from "@/lib/guide";
 import { loadGuideProgress, openExternal, saveGuideProgress } from "@/lib/storage";
 import { Note } from "./ui";
 
-export type GuideTab = "entry" | "ledger" | "assets" | "statements" | "tax" | "settings";
+export type GuideTab =
+  | "entry"
+  | "ledger"
+  | "assets"
+  | "statements"
+  | "tax"
+  | "settings"
+  | "filing";
 
 type Step = {
   id: string;
@@ -73,7 +80,7 @@ export default function GuidePanel({
   }
 
   const period = filingPeriod(year);
-  const hasSalary = yearSettings.salary > 0;
+  const hasSalary = tax.salary.annual > 0;
   const bankClosing = statements.assetClosing["普通預金"];
 
   const phases: Phase[] = [
@@ -264,14 +271,14 @@ export default function GuidePanel({
         {
           id: "check-statements",
           where: "app",
-          title: "決算書タブを確認してPDFで保存する",
+          title: "申告前チェックを見て、決算書をPDFで保存する",
           body: (
             <>
-              赤や黄色の注意が出ていないか確認し、「転記メモをPDFで保存」で控えを作ります。
+              「e-Tax入力」タブの申告前チェックで、直すところがないか確認します。そのあと決算書タブの「転記メモをPDFで保存」で控えを作ります。
               いまの数字：売上 {yen(statements.revenueTotal)}、経費 {yen(statements.expenseTotal)}、所得 {yen(tax.businessIncome)}。
             </>
           ),
-          tab: { value: "statements", label: "決算書を開く" },
+          tab: { value: "filing", label: "e-Tax入力を開く" },
         },
         {
           id: "kessansho",
@@ -280,11 +287,12 @@ export default function GuidePanel({
           body: (
             <>
               作成コーナーで「作成開始」→「決算書・収支内訳書」→「青色申告決算書（一般用）」を選びます。
-              画面の質問に答えながら、転記メモのとおりに売上、経費の科目ごとの金額、減価償却、月別の売上、貸借対照表を入力します。
+              「e-Tax入力」タブの入力ナビに、入れる順番と金額が並んでいます。金額は「コピー」で貼り付けられます。
               途中で「入力データの一時保存」をすると、あとで続きから再開できます。
             </>
           ),
           link: { url: LINKS.sakusei, label: "確定申告書等作成コーナー" },
+          tab: { value: "filing", label: "e-Tax入力を開く" },
         },
         {
           id: "shinkokusho",
@@ -450,6 +458,28 @@ export default function GuidePanel({
           </ol>
         </section>
       ))}
+
+      <section className="rounded-2xl border border-slate-200 p-5">
+        <h3 className="text-lg font-bold">ことばの意味</h3>
+        <dl className="mt-3 space-y-3 text-sm leading-6 text-slate-700">
+          {[
+            ["青色申告", "帳簿をきちんとつける代わりに、所得から最大65万円を差し引ける（青色申告特別控除）申告のしかた。事前に税務署への申請が必要です。"],
+            ["所得", "売上から経費を引いた、もうけの額。税金や扶養の判定は「収入（売上）」ではなく「所得」で見ることが多いです。"],
+            ["合計所得金額", "事業所得（業務委託）と給与所得（バイト）などを合計した所得。親の扶養控除などの判定に使います。"],
+            ["源泉徴収", "支払う側が、報酬や給与から所得税を先に差し引いて国に納めるしくみ。確定申告で精算し、払いすぎなら戻ってきます。"],
+            ["仕訳・借方・貸方", "1つの取引を「何が増えて、何が減ったか」の2つの面から記録する、複式簿記の書き方。このアプリが自動で作るので、覚えなくて大丈夫です。"],
+            ["事業主貸・事業主借", "事業と私用の間のお金の行き来。個人のお金で経費を払ったら事業主借、事業の入金が個人の口座に入ったら事業主貸になります。"],
+            ["減価償却", "10万円以上の物の代金を、使える年数に分けて少しずつ経費にすること。"],
+            ["期首・期末", "期首は1月1日、期末は12月31日のこと。"],
+            ["e-Tax・作成コーナー", "e-Taxはインターネットで申告するしくみ。作成コーナーは、国税庁のサイトで申告書を作ってe-Taxで送れるページです。"],
+          ].map(([term, meaning]) => (
+            <div key={term}>
+              <dt className="font-semibold text-slate-950">{term}</dt>
+              <dd>{meaning}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
 
       <Note>
         わからないときは、国税庁の確定申告特集にあるチャットボットや「確定申告期のよくあるお問合せ」が使えます。

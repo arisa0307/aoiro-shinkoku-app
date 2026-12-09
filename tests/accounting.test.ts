@@ -395,3 +395,73 @@ test("総勘定元帳の残高は貸借対照表の期末残高と一致する",
   assert.equal(months[0].sales, 100_000);
   assert.equal(months[1].sales, 200_000);
 });
+
+test("給与の見込みと、バイト代で増やせる額", async () => {
+  const { projectSalary, remainingSalaryForIncomeLimit } = await import("../src/lib/accounting");
+  const months = Array(12).fill(null);
+  months[0] = 50_000;
+  months[1] = 60_000;
+  const projection = projectSalary({
+    ...DEFAULT_YEAR_SETTINGS,
+    salaryMonths: months,
+    salaryMonthlyEstimate: 55_000,
+    commuteMonthly: 5_000,
+  });
+  assert.equal(projection.annual, 110_000 + 55_000 * 10);
+  assert.equal(projection.commuteAnnual, 60_000);
+  assert.equal(projection.source, "months");
+  // 源泉徴収票を入れたらそちらを優先
+  assert.equal(
+    projectSalary({ ...DEFAULT_YEAR_SETTINGS, salary: 700_000, salaryMonths: months }).annual,
+    700_000,
+  );
+  // 事業所得0、給与0 → 合計所得58万円まで：給与は123万円まで
+  assert.equal(
+    remainingSalaryForIncomeLimit({ year: 2026, salary: 0, businessIncome: 0, limit: 580_000 }),
+    1_230_000,
+  );
+  // 事業所得30万円、給与50万円 → 給与所得は28万円まで → 給与93万円 → あと43万円
+  assert.equal(
+    remainingSalaryForIncomeLimit({ year: 2026, salary: 500_000, businessIncome: 300_000, limit: 580_000 }),
+    430_000,
+  );
+  // 事業所得だけで超えていれば null
+  assert.equal(
+    remainingSalaryForIncomeLimit({ year: 2026, salary: 0, businessIncome: 600_000, limit: 580_000 }),
+    null,
+  );
+});
+
+test("申告前チェックと支払者ごとの源泉徴収", async () => {
+  const { preFilingChecks, withholdingByPayer } = await import("../src/lib/checks");
+  const transactions = [
+    tx("1", "2026-01-31", "income", [
+      { side: "debit", account_name: "普通預金", amount: 89_790 },
+      { side: "debit", account_name: "事業主貸", amount: 10_210 },
+      { side: "credit", account_name: "売上高", amount: 100_000 },
+    ], 10_210),
+    tx("2", "2026-02-01", "expense", [
+      { side: "debit", account_name: "旅費交通費", amount: 200_000 },
+      { side: "credit", account_name: "普通預金", amount: 200_000 },
+    ]),
+  ];
+  transactions[0].counterparty = "A社";
+  const statements = calculateStatements({ transactions, assets: [], year: 2026, openingBalances: {} });
+  const tax = calculateTax({ year: 2026, statements, profile: DEFAULT_PROFILE, yearSettings: DEFAULT_YEAR_SETTINGS });
+  const ids = preFilingChecks({
+    year: 2026,
+    today: new Date(2027, 1, 20),
+    transactions,
+    assets: [],
+    statements,
+    tax,
+    profile: DEFAULT_PROFILE,
+    yearSettings: DEFAULT_YEAR_SETTINGS,
+  }).map((item) => item.id);
+  assert.ok(ids.includes("negative-普通預金"));
+  assert.ok(ids.includes("bank-opening"));
+  assert.ok(!ids.includes("no-transactions"));
+  assert.deepEqual(withholdingByPayer(transactions), [
+    { name: "A社", gross: 100_000, withholding: 10_210 },
+  ]);
+});

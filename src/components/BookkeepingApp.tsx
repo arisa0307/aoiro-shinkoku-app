@@ -30,6 +30,7 @@ import {
 } from "@/lib/storage";
 import AssetsPanel from "./AssetsPanel";
 import EntryForm from "./EntryForm";
+import FilingPanel from "./FilingPanel";
 import GuidePanel from "./GuidePanel";
 import JournalTable from "./JournalTable";
 import LedgerPanel from "./LedgerPanel";
@@ -38,7 +39,15 @@ import StatementsPanel from "./StatementsPanel";
 import TaxPanel from "./TaxPanel";
 import { Card, Note, PrimaryButton } from "./ui";
 
-type Tab = "guide" | "entry" | "ledger" | "assets" | "statements" | "tax" | "settings";
+type Tab =
+  | "guide"
+  | "entry"
+  | "ledger"
+  | "assets"
+  | "statements"
+  | "tax"
+  | "filing"
+  | "settings";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "guide", label: "申告ガイド" },
@@ -47,6 +56,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "assets", label: "固定資産" },
   { value: "statements", label: "決算書" },
   { value: "tax", label: "税金・扶養" },
+  { value: "filing", label: "e-Tax入力" },
   { value: "settings", label: "設定" },
 ];
 
@@ -323,6 +333,21 @@ export default function BookkeepingApp() {
           {tab === "tax" && (
             <Card title={`${year}年分 税金と扶養`}>
               <TaxPanel year={year} tax={tax} profile={profile} />
+            </Card>
+          )}
+
+          {tab === "filing" && (
+            <Card title={`${year}年分 申告前チェックと入力ナビ`}>
+              <FilingPanel
+                year={year}
+                transactions={transactions}
+                assets={assets}
+                statements={statements}
+                tax={tax}
+                profile={profile}
+                yearSettings={yearSettings}
+                onOpenTab={setTab}
+              />
             </Card>
           )}
 

@@ -62,8 +62,11 @@ export type ProfileSettings = {
 
 export type YearSettings = {
   openingBalances: Record<string, number>;
-  salary: number; // 給与収入（源泉徴収票の支払金額）
+  salary: number; // 給与収入（源泉徴収票の支払金額。確定したら入れる）
   salaryWithholding: number; // 給与の源泉徴収税額
+  salaryMonths: (number | null)[]; // 月ごとの給与の支給額（課税される分。null は未入力）
+  salaryMonthlyEstimate: number; // まだ入力していない月の見込み額
+  commuteMonthly: number; // 通勤手当（月額。税金はかからないが社会保険の扶養では収入に入る）
   socialInsuranceDeduction: number; // 社会保険料控除（国民年金・国保など）
   lifeInsuranceDeduction: number; // 生命保険料控除
   otherDeductions: number; // その他の所得控除
@@ -82,6 +85,9 @@ export const DEFAULT_YEAR_SETTINGS: YearSettings = {
   openingBalances: {},
   salary: 0,
   salaryWithholding: 0,
+  salaryMonths: Array(12).fill(null),
+  salaryMonthlyEstimate: 0,
+  commuteMonthly: 0,
   socialInsuranceDeduction: 0,
   lifeInsuranceDeduction: 0,
   otherDeductions: 0,
@@ -438,6 +444,72 @@ export function carryForwardBalances(statements: Statements) {
   return result;
 }
 
+// ---------- 給与の見込み ----------
+
+export type SalaryProjection = {
+  source: "slip" | "months" | "none";
+  annual: number; // 税金の計算に使う年間の給与収入
+  entered: number; // 入力済みの月の合計
+  enteredMonths: number;
+  estimatedMonths: number;
+  commuteAnnual: number; // 通勤手当の年額（社会保険の扶養の判定だけに使う）
+};
+
+export function projectSalary(settings: YearSettings): SalaryProjection {
+  const months = Array.from({ length: 12 }, (_, i) => settings.salaryMonths?.[i] ?? null);
+  const enteredValues = months.filter((value): value is number => value !== null);
+  const entered = enteredValues.reduce((sum, value) => sum + value, 0);
+  const estimatedMonths = settings.salaryMonthlyEstimate > 0 ? 12 - enteredValues.length : 0;
+  const commuteAnnual = (settings.commuteMonthly ?? 0) * 12;
+
+  if (settings.salary > 0) {
+    return {
+      source: "slip",
+      annual: settings.salary,
+      entered,
+      enteredMonths: enteredValues.length,
+      estimatedMonths: 0,
+      commuteAnnual,
+    };
+  }
+
+  const annual = entered + estimatedMonths * (settings.salaryMonthlyEstimate ?? 0);
+  return {
+    source: annual > 0 ? "months" : "none",
+    annual,
+    entered,
+    enteredMonths: enteredValues.length,
+    estimatedMonths,
+    commuteAnnual,
+  };
+}
+
+// 合計所得を limit 以下に保ったまま、あといくら給与を増やせるか
+// 給与だけで limit を超えないようにできない（事業所得だけで超えている）ときは null
+export function remainingSalaryForIncomeLimit({
+  year,
+  salary,
+  businessIncome,
+  limit,
+}: {
+  year: number;
+  salary: number;
+  businessIncome: number;
+  limit: number;
+}) {
+  const fits = (extra: number) =>
+    Math.max(0, businessIncome + salaryIncome(year, salary + extra)) <= limit;
+  if (!fits(-salary)) return null;
+  let low = -salary;
+  let high = 50_000_000;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
+}
+
 // ---------- 所得税と扶養 ----------
 
 // 事業所得（青色申告特別控除後）
@@ -480,7 +552,8 @@ export function calculateTax({
   const incomeBeforeBlue = statements.incomeBeforeBlue;
   const blueApplied = incomeBeforeBlue > 0 ? Math.min(blueMax, incomeBeforeBlue) : 0;
   const businessIncome = businessIncomeAfter(incomeBeforeBlue, blueMax);
-  const salaryInc = salaryIncome(year, yearSettings.salary);
+  const salary = projectSalary(yearSettings);
+  const salaryInc = salaryIncome(year, salary.annual);
   const totalIncome = Math.max(0, businessIncome + salaryInc);
 
   const studentLimit = workingStudentIncomeLimit(year);
@@ -524,6 +597,8 @@ export function calculateTax({
       otherIncome: salaryInc,
       limit,
     });
+  const remainingSalary = (limit: number) =>
+    remainingSalaryForIncomeLimit({ year, salary: salary.annual, businessIncome, limit });
 
   const dependentLimit = dependentIncomeLimit(year);
   const specificFullLimit = 850_000; // 特定親族特別控除が63万円のままの上限
@@ -532,13 +607,17 @@ export function calculateTax({
   const socialLimit = socialInsuranceIncomeLimit(year, profile.age19to22);
   const socialBase =
     profile.socialInsuranceBasis === "revenue"
-      ? statements.revenueTotal + yearSettings.salary
-      : statements.revenueTotal - statements.expenseTotal + yearSettings.salary;
+      ? statements.revenueTotal + salary.annual + salary.commuteAnnual
+      : statements.revenueTotal -
+        statements.expenseTotal +
+        salary.annual +
+        salary.commuteAnnual;
 
   return {
     blueMax,
     blueApplied,
     businessIncome,
+    salary,
     salaryIncome: salaryInc,
     totalIncome,
     basicDeduction: basic,
@@ -552,25 +631,30 @@ export function calculateTax({
       dependent: {
         limit: dependentLimit,
         remainingSales: remaining(dependentLimit),
+        remainingSalary: remainingSalary(dependentLimit),
       },
       specificFull: {
         limit: specificFullLimit,
         remainingSales: remaining(specificFullLimit),
+        remainingSalary: remainingSalary(specificFullLimit),
       },
       specificEnd: {
         limit: specificEndLimit,
         remainingSales: remaining(specificEndLimit),
+        remainingSalary: remainingSalary(specificEndLimit),
         parentDeduction: specificRelativeDeduction(totalIncome),
       },
       incomeTaxZero: {
         limit: incomeTaxZeroLimit,
         remainingSales: remaining(incomeTaxZeroLimit),
+        remainingSalary: remainingSalary(incomeTaxZeroLimit),
       },
       socialInsurance: {
         limit: socialLimit,
         base: socialBase,
-        // 「未満」なので上限ちょうどは含まない
+        // 「未満」なので上限ちょうどは含まない。社会保険では売上もバイト代も1円は1円
         remainingSales: socialLimit - 1 - socialBase,
+        remainingSalary: socialLimit - 1 - socialBase as number | null,
       },
     },
   };
