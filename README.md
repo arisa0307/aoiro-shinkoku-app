@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 青色確定申告用 記帳アプリ
 
-## Getting Started
+業務委託1社からの報酬、交通費、減価償却費に絞った青色申告用の記帳アプリです。
+青色申告特別控除65万円、源泉徴収、親の扶養ライン、自分の所得税ゼロライン、地方公務員共済組合の社保扶養ラインを確認できます。
 
-First, run the development server:
+## 起動
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Next.js 単体の確認は `http://localhost:3000` で行えます。
+保存処理は Electron preload が公開する `window.db` を使うため、通常のブラウザだけで開いた場合は保存できません。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## データ保存
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Supabase は使いません。データは Electron IPC 経由で SQLite に保存します。
+renderer 側は `window.db` に次の API がある前提です。
 
-## Learn More
+- `loadSettings()`
+- `saveSettings(settings)`
+- `loadTransactions(fiscalYear)`
+- `createTransaction({ transaction, journalEntries })`
+- `deleteTransaction(id)`
 
-To learn more about Next.js, take a look at the following resources:
+## 主な機能
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- 報酬入金、交通費、減価償却費の3プリセット入力
+- 源泉徴収税額と請求総額の自動計算
+- 仕訳帳の月次フィルタと行クリック削除
+- 年間サマリーと扶養・所得税・社保ラインの進捗バー
+- jsPDF による確定申告用転記メモ PDF 出力
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## 検証
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm run lint
+npm run build
+```

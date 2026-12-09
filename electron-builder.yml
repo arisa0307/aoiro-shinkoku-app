@@ -1,0 +1,16 @@
+appId: com.kakuteishinkoku.app
+productName: KakuteishinkokuApp
+directories:
+  output: dist
+files:
+  - out/**/*
+  - electron-dist/**/*.js
+  - package.json
+mac:
+  target: dmg
+  category: public.app-category.finance
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
