@@ -31,15 +31,17 @@ import {
 import AssetsPanel from "./AssetsPanel";
 import EntryForm from "./EntryForm";
 import JournalTable from "./JournalTable";
+import LedgerPanel from "./LedgerPanel";
 import SettingsPanel, { ProfileFields } from "./SettingsPanel";
 import StatementsPanel from "./StatementsPanel";
 import TaxPanel from "./TaxPanel";
 import { Card, Note, PrimaryButton } from "./ui";
 
-type Tab = "entry" | "assets" | "statements" | "tax" | "settings";
+type Tab = "entry" | "ledger" | "assets" | "statements" | "tax" | "settings";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "entry", label: "入力・仕訳帳" },
+  { value: "ledger", label: "総勘定元帳" },
   { value: "assets", label: "固定資産" },
   { value: "statements", label: "決算書" },
   { value: "tax", label: "税金・扶養" },
@@ -270,6 +272,12 @@ export default function BookkeepingApp() {
                 />
               </Card>
             </div>
+          )}
+
+          {tab === "ledger" && (
+            <Card title={`${year}年分 総勘定元帳`} className="print:shadow-none">
+              <LedgerPanel year={year} statements={statements} setStatus={setStatus} />
+            </Card>
           )}
 
           {tab === "assets" && (

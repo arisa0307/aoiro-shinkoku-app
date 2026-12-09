@@ -339,3 +339,59 @@ test("青色申告特別控除の区分（令和9年分から再編）", async (
   assert.equal(blueDeductionAmount(65, 2027), 650_000);
   assert.equal(blueDeductionAmount(75, 2027), 750_000);
 });
+
+test("総勘定元帳の残高は貸借対照表の期末残高と一致する", async () => {
+  const { buildLedger, monthlyRevenue } = await import("../src/components/LedgerPanel");
+  const transactions = [
+    tx(
+      "a",
+      "2026-01-31",
+      "income",
+      buildIncomeEntries({
+        date: "2026-01-31",
+        counterparty: "A社",
+        account: "売上高",
+        amountMode: "net",
+        amount: 89_790,
+        withholdingEnabled: true,
+        withholdingOverride: null,
+        depositAccount: "普通預金",
+        description: "",
+      }),
+      10_210,
+    ),
+    tx(
+      "b",
+      "2026-02-28",
+      "income",
+      buildIncomeEntries({
+        date: "2026-02-28",
+        counterparty: "A社",
+        account: "売上高",
+        amountMode: "net",
+        amount: 179_580,
+        withholdingEnabled: true,
+        withholdingOverride: null,
+        depositAccount: "普通預金",
+        description: "",
+      }),
+      20_420,
+    ),
+  ];
+  const statements = calculateStatements({
+    transactions,
+    assets: [pc],
+    year: 2026,
+    openingBalances: { 普通預金: 5_000 },
+  });
+  const bank = buildLedger("普通預金", statements.allTransactions, 5_000);
+  assert.equal(bank.at(-1)!.balance, statements.assetClosing["普通預金"]);
+  assert.equal(bank[0].counterAccount, "売上高");
+  const sales = buildLedger("売上高", statements.allTransactions, 0);
+  assert.equal(sales[0].counterAccount, "諸口");
+  const tools = buildLedger("工具器具備品", statements.allTransactions, 195_000);
+  assert.equal(tools.at(-1)!.balance, statements.assetClosing["工具器具備品"]);
+  const months = monthlyRevenue(statements.allTransactions);
+  assert.equal(months[0].sales, 100_000);
+  assert.equal(months[1].sales, 200_000);
+});
