@@ -1,0 +1,331 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  basicDeduction,
+  grossFromNet,
+  incomeTax,
+  salaryIncome,
+  socialInsuranceIncomeLimit,
+  specificRelativeDeduction,
+  withholdingFromGross,
+} from "../src/lib/tax";
+import { depreciationSchedule, type FixedAsset } from "../src/lib/depreciation";
+import {
+  buildExpenseEntries,
+  buildIncomeEntries,
+  calculateIncome,
+  calculateStatements,
+  calculateTax,
+  DEFAULT_PROFILE,
+  DEFAULT_YEAR_SETTINGS,
+  isBalanced,
+  remainingSalesForIncomeLimit,
+  type TransactionWithEntries,
+} from "../src/lib/accounting";
+
+test("源泉徴収税額（10.21%、100万円超は20.42%）", () => {
+  assert.equal(withholdingFromGross(100_000), 10_210);
+  assert.equal(withholdingFromGross(1_000_000), 102_100);
+  assert.equal(withholdingFromGross(1_500_000), 204_200);
+  assert.equal(withholdingFromGross(33_333), 3_403);
+});
+
+test("振込額から請求額を逆算", () => {
+  assert.equal(grossFromNet(89_790), 100_000);
+  assert.equal(grossFromNet(897_900), 1_000_000);
+  assert.equal(grossFromNet(1_295_800), 1_500_000);
+  for (const gross of [1, 999, 33_333, 54_321, 987_654, 1_234_567]) {
+    const net = gross - withholdingFromGross(gross);
+    const back = grossFromNet(net);
+    assert.equal(back - withholdingFromGross(back), net, `gross=${gross}`);
+  }
+});
+
+test("基礎控除（令和7年改正）", () => {
+  assert.equal(basicDeduction(2024, 1_000_000), 480_000);
+  assert.equal(basicDeduction(2025, 1_320_000), 950_000);
+  assert.equal(basicDeduction(2025, 1_320_001), 880_000);
+  assert.equal(basicDeduction(2026, 5_000_000), 630_000);
+  assert.equal(basicDeduction(2027, 2_000_000), 580_000);
+  assert.equal(basicDeduction(2027, 1_000_000), 950_000);
+});
+
+test("給与所得（給与収入123万円→58万円、150万円→85万円）", () => {
+  assert.equal(salaryIncome(2025, 1_230_000), 580_000);
+  assert.equal(salaryIncome(2025, 1_500_000), 850_000);
+  assert.equal(salaryIncome(2025, 600_000), 0);
+  assert.equal(salaryIncome(2024, 1_030_000), 480_000);
+});
+
+test("特定親族特別控除・社保の扶養", () => {
+  assert.equal(specificRelativeDeduction(580_000), 0);
+  assert.equal(specificRelativeDeduction(850_000), 630_000);
+  assert.equal(specificRelativeDeduction(900_000), 610_000);
+  assert.equal(specificRelativeDeduction(1_230_000), 30_000);
+  assert.equal(specificRelativeDeduction(1_230_001), 0);
+  assert.equal(socialInsuranceIncomeLimit(2026, true), 1_500_000);
+  assert.equal(socialInsuranceIncomeLimit(2026, false), 1_300_000);
+});
+
+test("所得税（復興特別所得税込み）", () => {
+  assert.deepEqual(incomeTax(1_000_000), {
+    taxable: 1_000_000,
+    base: 50_000,
+    reconstruction: 1_050,
+    total: 51_050,
+  });
+  assert.equal(incomeTax(999).total, 0);
+  assert.equal(incomeTax(3_000_000).base, 202_500);
+});
+
+const pc: FixedAsset = {
+  id: "pc",
+  name: "パソコン",
+  account: "工具器具備品",
+  acquired_on: "2025-04-10",
+  cost: 240_000,
+  useful_life: 4,
+  method: "straight_line",
+  business_ratio: 100,
+  payment_account: "事業主借",
+};
+
+test("定額法（4年、4月から使用）は残存1円まで", () => {
+  const rows = depreciationSchedule(pc, 2030);
+  assert.deepEqual(
+    rows.map((row) => row.depreciation),
+    [45_000, 60_000, 60_000, 60_000, 14_999, 0],
+  );
+  assert.equal(rows[4].closingBookValue, 1);
+  assert.equal(rows[0].months, 9);
+});
+
+test("一括償却資産と少額特例、事業割合", () => {
+  const lump = depreciationSchedule(
+    { ...pc, cost: 150_000, method: "lump_sum" },
+    2028,
+  );
+  assert.deepEqual(lump.map((row) => row.depreciation), [50_000, 50_000, 50_000, 0]);
+
+  const small = depreciationSchedule(
+    { ...pc, cost: 250_000, method: "small_full", business_ratio: 70 },
+    2025,
+  );
+  assert.equal(small[0].depreciation, 250_000);
+  assert.equal(small[0].deductible, 175_000);
+  assert.equal(small[0].privatePortion, 75_000);
+});
+
+test("売上と経費の仕訳は貸借が一致する", () => {
+  const income = buildIncomeEntries({
+    date: "2026-01-31",
+    counterparty: "A社",
+    account: "売上高",
+    amountMode: "net",
+    amount: 89_790,
+    withholdingEnabled: true,
+    withholdingOverride: null,
+    depositAccount: "普通預金",
+    description: "",
+  });
+  assert.ok(isBalanced(income));
+  assert.deepEqual(
+    income.map((entry) => [entry.side, entry.account_name, entry.amount]),
+    [
+      ["debit", "普通預金", 89_790],
+      ["debit", "事業主貸", 10_210],
+      ["credit", "売上高", 100_000],
+    ],
+  );
+
+  const toPersonal = buildIncomeEntries({
+    date: "2026-01-31",
+    counterparty: "A社",
+    account: "売上高",
+    amountMode: "gross",
+    amount: 100_000,
+    withholdingEnabled: true,
+    withholdingOverride: null,
+    depositAccount: "事業主貸",
+    description: "",
+  });
+  assert.deepEqual(
+    toPersonal.map((entry) => [entry.side, entry.account_name, entry.amount]),
+    [
+      ["debit", "事業主貸", 100_000],
+      ["credit", "売上高", 100_000],
+    ],
+  );
+
+  const phone = buildExpenseEntries({
+    date: "2026-02-01",
+    account: "通信費",
+    amount: 9_999,
+    paymentAccount: "普通預金",
+    businessRatio: 30,
+    description: "",
+  });
+  assert.ok(isBalanced(phone));
+  assert.deepEqual(
+    phone.map((entry) => [entry.side, entry.account_name, entry.amount]),
+    [
+      ["debit", "通信費", 2_999],
+      ["debit", "事業主貸", 7_000],
+      ["credit", "普通預金", 9_999],
+    ],
+  );
+
+  const personal = buildExpenseEntries({
+    date: "2026-02-01",
+    account: "通信費",
+    amount: 9_999,
+    paymentAccount: "事業主借",
+    businessRatio: 30,
+    description: "",
+  });
+  assert.deepEqual(
+    personal.map((entry) => [entry.side, entry.account_name, entry.amount]),
+    [
+      ["debit", "通信費", 2_999],
+      ["credit", "事業主借", 2_999],
+    ],
+  );
+});
+
+test("源泉税額を手で直した場合", () => {
+  assert.deepEqual(
+    calculateIncome({
+      date: "",
+      counterparty: "",
+      account: "売上高",
+      amountMode: "net",
+      amount: 90_000,
+      withholdingEnabled: true,
+      withholdingOverride: 9_000,
+      depositAccount: "普通預金",
+      description: "",
+    }),
+    { gross: 99_000, withholding: 9_000, net: 90_000 },
+  );
+});
+
+function tx(
+  id: string,
+  date: string,
+  kind: string,
+  entries: TransactionWithEntries["journal_entries"],
+  withholding = 0,
+): TransactionWithEntries {
+  return {
+    id,
+    date,
+    preset_type: kind,
+    description: null,
+    input_amount: 0,
+    fiscal_year: Number(date.slice(0, 4)),
+    withholding,
+    journal_entries: entries,
+  };
+}
+
+test("貸借対照表が一致し、税額と扶養ラインが出る", () => {
+  const transactions = [
+    tx(
+      "1",
+      "2026-03-31",
+      "income",
+      buildIncomeEntries({
+        date: "2026-03-31",
+        counterparty: "A社",
+        account: "売上高",
+        amountMode: "gross",
+        amount: 1_000_000,
+        withholdingEnabled: true,
+        withholdingOverride: null,
+        depositAccount: "普通預金",
+        description: "",
+      }),
+      102_100,
+    ),
+    tx(
+      "2",
+      "2026-04-01",
+      "expense",
+      buildExpenseEntries({
+        date: "2026-04-01",
+        account: "旅費交通費",
+        amount: 40_000,
+        paymentAccount: "事業主借",
+        businessRatio: 100,
+        description: "",
+      }),
+    ),
+    tx(
+      "3",
+      "2026-05-01",
+      "expense",
+      buildExpenseEntries({
+        date: "2026-05-01",
+        account: "通信費",
+        amount: 50_000,
+        paymentAccount: "普通預金",
+        businessRatio: 50,
+        description: "",
+      }),
+    ),
+  ];
+
+  const statements = calculateStatements({
+    transactions,
+    assets: [pc],
+    year: 2026,
+    openingBalances: { 普通預金: 30_000 },
+  });
+
+  assert.equal(statements.revenueTotal, 1_000_000);
+  // 交通費40,000 + 通信費25,000 + 減価償却60,000
+  assert.equal(statements.expenseTotal, 125_000);
+  assert.equal(statements.incomeBeforeBlue, 875_000);
+  // 元入金 = 期首の普通預金30,000 + パソコンの期首簿価195,000
+  assert.equal(statements.capital, 225_000);
+  assert.equal(statements.assetClosing["工具器具備品"], 135_000);
+  assert.equal(statements.withholdingTotal, 102_100);
+  assert.ok(statements.balanced);
+
+  const tax = calculateTax({
+    year: 2026,
+    statements,
+    profile: { ...DEFAULT_PROFILE, age19to22: true, isStudent: true },
+    yearSettings: DEFAULT_YEAR_SETTINGS,
+  });
+  assert.equal(tax.businessIncome, 225_000);
+  assert.equal(tax.totalIncome, 225_000);
+  assert.equal(tax.tax.total, 0);
+  assert.equal(tax.refund, 102_100);
+  // 合計所得58万円まで：事業所得あと355,000円 → 売上もあと355,000円
+  assert.equal(tax.lines.dependent.remainingSales, 355_000);
+  assert.equal(tax.lines.incomeTaxZero.limit, 950_999);
+  // 社保（所得で判定）：150万円未満 → 1,499,999 − 875,000
+  assert.equal(tax.lines.socialInsurance.remainingSales, 624_999);
+});
+
+test("青色控除を使い切っていないときの残り売上", () => {
+  assert.equal(
+    remainingSalesForIncomeLimit({
+      incomeBeforeBlue: 300_000,
+      blue: 650_000,
+      otherIncome: 0,
+      limit: 580_000,
+    }),
+    930_000,
+  );
+  assert.equal(
+    remainingSalesForIncomeLimit({
+      incomeBeforeBlue: 300_000,
+      blue: 650_000,
+      otherIncome: 700_000,
+      limit: 580_000,
+    }),
+    -300_000 + -120_000,
+  );
+});

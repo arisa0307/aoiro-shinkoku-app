@@ -1,19 +1,29 @@
-export type PresetType =
-  | "revenue"
-  | "revenue_no_withholding"
-  | "transport"
-  | "depreciation";
-export type EntrySide = "debit" | "credit";
+import { categoryOf, OPENING_BALANCE_ACCOUNTS } from "@/lib/accounts";
+import {
+  assetAccountFor,
+  depreciationForYear,
+  depreciationSchedule,
+  type FixedAsset,
+} from "@/lib/depreciation";
+import {
+  basicDeduction,
+  blueDeductionAmount,
+  dependentIncomeLimit,
+  grossFromNet,
+  incomeTax,
+  salaryIncome,
+  socialInsuranceIncomeLimit,
+  specificRelativeDeduction,
+  withholdingFromGross,
+  WORKING_STUDENT_DEDUCTION,
+  workingStudentIncomeLimit,
+  type BlueDeductionType,
+} from "@/lib/tax";
 
-export type Transaction = {
-  id: string;
-  date: string;
-  preset_type: PresetType;
-  description: string | null;
-  input_amount: number;
-  fiscal_year: number;
-  created_at?: string;
-};
+// ---------- 型 ----------
+
+export type TransactionKind = "income" | "expense" | "journal";
+export type EntrySide = "debit" | "credit";
 
 export type JournalEntry = {
   id?: string;
@@ -23,33 +33,72 @@ export type JournalEntry = {
   amount: number;
 };
 
+export type Transaction = {
+  id: string;
+  date: string;
+  preset_type: TransactionKind | string; // 旧バージョンの値が残っていても読めるよう string も許す
+  description: string | null;
+  input_amount: number;
+  fiscal_year: number;
+  counterparty?: string | null;
+  withholding?: number | null;
+  meta?: string | null;
+  created_at?: string;
+};
+
 export type TransactionWithEntries = Transaction & {
   journal_entries: JournalEntry[];
+  virtual?: boolean; // 固定資産台帳から自動で作った仕訳（保存しない）
 };
 
-export type OnboardingSettings = {
-  fiscalYear: number;
-  assetName: string;
-  plannedDepreciationAmount: number;
+export type ProfileSettings = {
+  currentYear: number;
+  blueDeductionType: BlueDeductionType;
+  showDependentBars: boolean;
+  age19to22: boolean;
+  isStudent: boolean;
+  socialInsuranceBasis: "revenue" | "income";
 };
 
-export const PRESET_LABELS: Record<PresetType, string> = {
+export type YearSettings = {
+  openingBalances: Record<string, number>;
+  salary: number; // 給与収入（源泉徴収票の支払金額）
+  salaryWithholding: number; // 給与の源泉徴収税額
+  socialInsuranceDeduction: number; // 社会保険料控除（国民年金・国保など）
+  lifeInsuranceDeduction: number; // 生命保険料控除
+  otherDeductions: number; // その他の所得控除
+};
+
+export const DEFAULT_PROFILE: ProfileSettings = {
+  currentYear: new Date().getFullYear(),
+  blueDeductionType: 65,
+  showDependentBars: false,
+  age19to22: false,
+  isStudent: false,
+  socialInsuranceBasis: "income",
+};
+
+export const DEFAULT_YEAR_SETTINGS: YearSettings = {
+  openingBalances: {},
+  salary: 0,
+  salaryWithholding: 0,
+  socialInsuranceDeduction: 0,
+  lifeInsuranceDeduction: 0,
+  otherDeductions: 0,
+};
+
+export const KIND_LABELS: Record<string, string> = {
+  income: "売上",
+  expense: "経費",
+  journal: "振替",
+  // 旧バージョンの記録
   revenue: "報酬入金（源泉あり）",
   revenue_no_withholding: "報酬入金（源泉なし）",
   transport: "交通費",
   depreciation: "減価償却費",
 };
 
-export const PRESET_HELP: Record<PresetType, string> = {
-  revenue: "振込額を入力すると源泉徴収税額と請求総額を自動計算します。",
-  revenue_no_withholding: "源泉徴収がない場合はこちら。振込額をそのまま売上として記帳します。",
-  transport: "電車・バスなどの移動費を現金払いとして記帳します。",
-  depreciation: "年に1回、12月末日付で今年分の償却額を入力します。",
-};
-
-export const BLUE_RETURN_DEDUCTION = 650_000;
-export const BASIC_DEDUCTION = 480_000;
-export const SOCIAL_INSURANCE_INCOME_LIMIT = 1_300_000;
+// ---------- 共通 ----------
 
 export function yen(value: number) {
   return new Intl.NumberFormat("ja-JP", {
@@ -60,7 +109,8 @@ export function yen(value: number) {
 }
 
 export function manYen(value: number) {
-  return `${Math.floor(Math.max(value, 0) / 10_000)}万円`;
+  const man = Math.floor(Math.max(value, 0) / 10_000);
+  return `${man.toLocaleString("ja-JP")}万円`;
 }
 
 export function createId() {
@@ -71,119 +121,457 @@ export function createId() {
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export function calculateRevenue(inputAmount: number) {
-  const withholdingTax = Math.round((inputAmount / 0.8979) * 0.1021);
-  const grossSales = inputAmount + withholdingTax;
-
-  return { withholdingTax, grossSales };
+export function toInt(value: string | number | null | undefined) {
+  const number = Number(String(value ?? "").replace(/[,，円\s]/g, ""));
+  return Number.isFinite(number) ? Math.floor(number) : 0;
 }
 
-export function buildJournalEntries(
-  presetType: PresetType,
-  inputAmount: number,
-  _description: string,
-): JournalEntry[] {
-  if (presetType === "revenue") {
-    const { withholdingTax, grossSales } = calculateRevenue(inputAmount);
+// ---------- 入力から仕訳を作る ----------
 
-    return [
-      { side: "debit", account_name: "普通預金", amount: inputAmount },
-      { side: "debit", account_name: "仮払税金", amount: withholdingTax },
-      { side: "credit", account_name: "売上高", amount: grossSales },
-    ];
+export type IncomeForm = {
+  date: string;
+  counterparty: string;
+  account: "売上高" | "雑収入";
+  amountMode: "net" | "gross"; // 振込額で入力 / 請求額で入力
+  amount: number;
+  withholdingEnabled: boolean;
+  withholdingOverride: number | null; // 源泉税額を手で直した場合
+  depositAccount: string;
+  description: string;
+};
+
+export type ExpenseForm = {
+  date: string;
+  account: string;
+  amount: number;
+  paymentAccount: string;
+  businessRatio: number;
+  description: string;
+};
+
+export type JournalForm = {
+  date: string;
+  debitAccount: string;
+  creditAccount: string;
+  amount: number;
+  description: string;
+};
+
+export function calculateIncome(form: IncomeForm) {
+  const amount = Math.max(0, Math.floor(form.amount));
+
+  if (!form.withholdingEnabled) {
+    return { gross: amount, withholding: 0, net: amount };
   }
 
-  if (presetType === "revenue_no_withholding") {
-    return [
-      { side: "debit", account_name: "普通預金", amount: inputAmount },
-      { side: "credit", account_name: "売上高", amount: inputAmount },
-    ];
+  if (form.amountMode === "gross") {
+    const withholding = form.withholdingOverride ?? withholdingFromGross(amount);
+    return { gross: amount, withholding, net: amount - withholding };
   }
 
-  if (presetType === "transport") {
-    return [
-      { side: "debit", account_name: "旅費交通費", amount: inputAmount },
-      { side: "credit", account_name: "現金", amount: inputAmount },
-    ];
+  if (form.withholdingOverride !== null) {
+    return {
+      gross: amount + form.withholdingOverride,
+      withholding: form.withholdingOverride,
+      net: amount,
+    };
   }
 
-  const depreciationEntries: JournalEntry[] = [
-    { side: "debit", account_name: "減価償却費", amount: inputAmount },
-    {
-      side: "credit",
-      account_name: "工具器具備品",
-      amount: inputAmount,
-    },
-  ];
-
-  return depreciationEntries;
+  const gross = grossFromNet(amount);
+  return { gross, withholding: gross - amount, net: amount };
 }
 
-export function calculateSummary(transactions: TransactionWithEntries[]) {
-  const revenueTotal = transactions.reduce((sum, transaction) => {
-    if (transaction.preset_type === "revenue") {
-      return sum + calculateRevenue(transaction.input_amount).grossSales;
+function mergeEntries(entries: JournalEntry[]) {
+  const merged = new Map<string, JournalEntry>();
+  for (const entry of entries) {
+    if (entry.amount <= 0) continue;
+    const key = `${entry.side}:${entry.account_name}`;
+    const existing = merged.get(key);
+    if (existing) existing.amount += entry.amount;
+    else merged.set(key, { ...entry });
+  }
+  return Array.from(merged.values());
+}
+
+export function buildIncomeEntries(form: IncomeForm): JournalEntry[] {
+  const { gross, withholding, net } = calculateIncome(form);
+
+  return mergeEntries([
+    { side: "debit", account_name: form.depositAccount, amount: net },
+    // 源泉徴収された所得税は事業主貸（確定申告で精算する個人の税金）
+    { side: "debit", account_name: "事業主貸", amount: withholding },
+    { side: "credit", account_name: form.account, amount: gross },
+  ]);
+}
+
+export function splitByRatio(amount: number, ratio: number) {
+  const business = Math.floor((amount * Math.min(100, Math.max(0, ratio))) / 100);
+  return { business, private: amount - business };
+}
+
+export function buildExpenseEntries(form: ExpenseForm): JournalEntry[] {
+  const amount = Math.max(0, Math.floor(form.amount));
+  const { business, private: privatePart } = splitByRatio(
+    amount,
+    form.businessRatio,
+  );
+
+  if (form.paymentAccount === "事業主借") {
+    // 個人のお金で払った場合は、事業分だけを記帳する
+    return mergeEntries([
+      { side: "debit", account_name: form.account, amount: business },
+      { side: "credit", account_name: "事業主借", amount: business },
+    ]);
+  }
+
+  return mergeEntries([
+    { side: "debit", account_name: form.account, amount: business },
+    { side: "debit", account_name: "事業主貸", amount: privatePart },
+    { side: "credit", account_name: form.paymentAccount, amount },
+  ]);
+}
+
+export function buildJournalFormEntries(form: JournalForm): JournalEntry[] {
+  const amount = Math.max(0, Math.floor(form.amount));
+  if (form.debitAccount === form.creditAccount) return [];
+  return mergeEntries([
+    { side: "debit", account_name: form.debitAccount, amount },
+    { side: "credit", account_name: form.creditAccount, amount },
+  ]);
+}
+
+export function isBalanced(entries: JournalEntry[]) {
+  const debit = entries
+    .filter((entry) => entry.side === "debit")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const credit = entries
+    .filter((entry) => entry.side === "credit")
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  return debit > 0 && debit === credit;
+}
+
+// ---------- 固定資産から自動で作る仕訳 ----------
+
+export function assetTransactions(
+  assets: FixedAsset[],
+  year: number,
+): TransactionWithEntries[] {
+  const result: TransactionWithEntries[] = [];
+
+  for (const asset of assets) {
+    const startYear = Number(asset.acquired_on.slice(0, 4));
+    const account = assetAccountFor(asset);
+
+    if (startYear === year && asset.payment_account) {
+      result.push({
+        id: `asset-purchase-${asset.id}`,
+        date: asset.acquired_on,
+        preset_type: "journal",
+        description: `${asset.name} 購入（固定資産台帳）`,
+        input_amount: asset.cost,
+        fiscal_year: year,
+        virtual: true,
+        journal_entries: [
+          { side: "debit", account_name: account, amount: asset.cost },
+          {
+            side: "credit",
+            account_name: asset.payment_account,
+            amount: asset.cost,
+          },
+        ],
+      });
     }
 
-    if (transaction.preset_type === "revenue_no_withholding") {
-      return sum + transaction.input_amount;
+    const row = depreciationForYear(asset, year);
+    if (row && row.depreciation > 0) {
+      result.push({
+        id: `asset-depreciation-${asset.id}`,
+        date: `${year}-12-31`,
+        preset_type: "journal",
+        description: `${asset.name} 減価償却（固定資産台帳）`,
+        input_amount: row.depreciation,
+        fiscal_year: year,
+        virtual: true,
+        journal_entries: mergeEntries([
+          { side: "debit", account_name: "減価償却費", amount: row.deductible },
+          {
+            side: "debit",
+            account_name: "事業主貸",
+            amount: row.privatePortion,
+          },
+          { side: "credit", account_name: account, amount: row.depreciation },
+        ]),
+      });
     }
+  }
 
-    return sum;
-  }, 0);
+  return result;
+}
 
-  const withholdingTaxTotal = transactions.reduce((sum, transaction) => {
-    if (transaction.preset_type !== "revenue") return sum;
-    return sum + calculateRevenue(transaction.input_amount).withholdingTax;
-  }, 0);
+// ---------- 決算書 ----------
 
-  const transportExpense = transactions.reduce((sum, transaction) => {
-    if (transaction.preset_type !== "transport") return sum;
-    return sum + transaction.input_amount;
-  }, 0);
+export type Statements = ReturnType<typeof calculateStatements>;
 
-  const depreciationExpense = transactions.reduce((sum, transaction) => {
-    if (transaction.preset_type !== "depreciation") return sum;
-    return sum + transaction.input_amount;
-  }, 0);
+export function openingFixedAssets(assets: FixedAsset[], year: number) {
+  const balances: Record<string, number> = {};
+  for (const asset of assets) {
+    const startYear = Number(asset.acquired_on.slice(0, 4));
+    if (startYear >= year) continue;
+    const schedule = depreciationSchedule(asset, year - 1);
+    const last = schedule[schedule.length - 1];
+    const account = assetAccountFor(asset);
+    balances[account] = (balances[account] ?? 0) + (last?.closingBookValue ?? 0);
+  }
+  return balances;
+}
 
-  const expenseTotal = transportExpense + depreciationExpense;
-  const businessIncomeBeforeDeduction = revenueTotal - expenseTotal;
-  const projectedIncome =
-    businessIncomeBeforeDeduction - BLUE_RETURN_DEDUCTION;
+export function calculateStatements({
+  transactions,
+  assets,
+  year,
+  openingBalances,
+}: {
+  transactions: TransactionWithEntries[];
+  assets: FixedAsset[];
+  year: number;
+  openingBalances: Record<string, number>;
+}) {
+  const all = [...transactions, ...assetTransactions(assets, year)];
 
-  const taxDependentLimit = BASIC_DEDUCTION + BLUE_RETURN_DEDUCTION + expenseTotal;
-  const socialInsuranceLimit = SOCIAL_INSURANCE_INCOME_LIMIT + expenseTotal;
+  // 期首残高（固定資産は台帳から計算）
+  const opening: Record<string, number> = {};
+  for (const name of OPENING_BALANCE_ACCOUNTS) {
+    const value = openingBalances[name] ?? 0;
+    if (value) opening[name] = value;
+  }
+  for (const [name, value] of Object.entries(openingFixedAssets(assets, year))) {
+    opening[name] = (opening[name] ?? 0) + value;
+  }
+
+  // 借方 − 貸方 の動き
+  const movement: Record<string, number> = {};
+  for (const transaction of all) {
+    for (const entry of transaction.journal_entries) {
+      const sign = entry.side === "debit" ? 1 : -1;
+      movement[entry.account_name] =
+        (movement[entry.account_name] ?? 0) + sign * entry.amount;
+    }
+  }
+
+  const accountNames = new Set([...Object.keys(opening), ...Object.keys(movement)]);
+
+  const revenueLines: Record<string, number> = {};
+  const expenseLines: Record<string, number> = {};
+  const assetOpening: Record<string, number> = {};
+  const assetClosing: Record<string, number> = {};
+  const liabilityOpening: Record<string, number> = {};
+  const liabilityClosing: Record<string, number> = {};
+
+  for (const name of accountNames) {
+    const category = categoryOf(name);
+    const move = movement[name] ?? 0;
+    const open = opening[name] ?? 0;
+
+    if (category === "revenue") revenueLines[name] = -move;
+    else if (category === "expense") expenseLines[name] = move;
+    else if (category === "asset") {
+      assetOpening[name] = open;
+      assetClosing[name] = open + move;
+    } else if (category === "liability") {
+      liabilityOpening[name] = open;
+      liabilityClosing[name] = open - move;
+    }
+  }
+
+  const sum = (record: Record<string, number>) =>
+    Object.values(record).reduce((total, value) => total + value, 0);
+
+  const revenueTotal = sum(revenueLines);
+  const expenseTotal = sum(expenseLines);
+  const incomeBeforeBlue = revenueTotal - expenseTotal;
+
+  const openingAssetsTotal = sum(assetOpening);
+  const openingLiabilitiesTotal = sum(liabilityOpening);
+  const capital = openingAssetsTotal - openingLiabilitiesTotal; // 元入金
+
+  const closingAssetsTotal = sum(assetClosing);
+  const closingLiabilitiesTotal = sum(liabilityClosing);
+  const balanced =
+    closingAssetsTotal === closingLiabilitiesTotal + capital + incomeBeforeBlue;
+
+  const withholdingTotal = transactions.reduce(
+    (total, transaction) => total + (transaction.withholding ?? 0),
+    0,
+  );
 
   return {
+    revenueLines,
+    expenseLines,
     revenueTotal,
-    transportExpense,
-    depreciationExpense,
     expenseTotal,
-    businessIncomeBeforeDeduction,
-    projectedIncome,
-    withholdingTaxTotal,
-    taxDependentLimit,
-    taxDependentRemaining: taxDependentLimit - revenueTotal,
-    incomeTaxZeroLimit: taxDependentLimit,
-    incomeTaxZeroRemaining: taxDependentLimit - revenueTotal,
-    socialInsuranceLimit,
-    socialInsuranceRemaining: socialInsuranceLimit - revenueTotal,
+    incomeBeforeBlue,
+    assetOpening,
+    assetClosing,
+    liabilityOpening,
+    liabilityClosing,
+    openingAssetsTotal,
+    openingLiabilitiesTotal,
+    capital,
+    closingAssetsTotal,
+    closingLiabilitiesTotal,
+    balanced,
+    withholdingTotal,
+    allTransactions: all,
   };
 }
 
-export function journalRows(transaction: TransactionWithEntries) {
-  const debits = transaction.journal_entries.filter(
-    (entry) => entry.side === "debit",
-  );
-  const credits = transaction.journal_entries.filter(
-    (entry) => entry.side === "credit",
-  );
-  const rowCount = Math.max(debits.length, credits.length);
+// 前年の期末残高を、翌年の期首残高として引き継ぐ
+export function carryForwardBalances(statements: Statements) {
+  const result: Record<string, number> = {};
+  for (const name of OPENING_BALANCE_ACCOUNTS) {
+    const value =
+      categoryOf(name) === "asset"
+        ? statements.assetClosing[name]
+        : statements.liabilityClosing[name];
+    if (value) result[name] = value;
+  }
+  return result;
+}
 
-  return Array.from({ length: rowCount }, (_, index) => ({
-    debit: debits[index],
-    credit: credits[index],
-    isFirstRow: index === 0,
-  }));
+// ---------- 所得税と扶養 ----------
+
+// 事業所得（青色申告特別控除後）
+function businessIncomeAfter(incomeBeforeBlue: number, blue: number) {
+  if (incomeBeforeBlue <= 0) return incomeBeforeBlue;
+  return incomeBeforeBlue - Math.min(blue, incomeBeforeBlue);
+}
+
+// 合計所得を limit 以下に保ったまま、あといくら売上を増やせるか
+export function remainingSalesForIncomeLimit({
+  incomeBeforeBlue,
+  blue,
+  otherIncome,
+  limit,
+}: {
+  incomeBeforeBlue: number;
+  blue: number;
+  otherIncome: number;
+  limit: number;
+}) {
+  const target = limit - otherIncome; // 事業所得の上限
+  const maxBeforeBlue = target >= 0 ? target + blue : target;
+  return maxBeforeBlue - incomeBeforeBlue;
+}
+
+export type TaxSummary = ReturnType<typeof calculateTax>;
+
+export function calculateTax({
+  year,
+  statements,
+  profile,
+  yearSettings,
+}: {
+  year: number;
+  statements: Statements;
+  profile: ProfileSettings;
+  yearSettings: YearSettings;
+}) {
+  const blueMax = blueDeductionAmount(profile.blueDeductionType);
+  const incomeBeforeBlue = statements.incomeBeforeBlue;
+  const blueApplied = incomeBeforeBlue > 0 ? Math.min(blueMax, incomeBeforeBlue) : 0;
+  const businessIncome = businessIncomeAfter(incomeBeforeBlue, blueMax);
+  const salaryInc = salaryIncome(year, yearSettings.salary);
+  const totalIncome = Math.max(0, businessIncome + salaryInc);
+
+  const studentLimit = workingStudentIncomeLimit(year);
+  const deductionsAt = (income: number) => {
+    const student =
+      profile.isStudent && income <= studentLimit ? WORKING_STUDENT_DEDUCTION : 0;
+    return (
+      basicDeduction(year, income) +
+      student +
+      yearSettings.socialInsuranceDeduction +
+      yearSettings.lifeInsuranceDeduction +
+      yearSettings.otherDeductions
+    );
+  };
+
+  const basic = basicDeduction(year, totalIncome);
+  const studentDeduction =
+    profile.isStudent && totalIncome <= studentLimit ? WORKING_STUDENT_DEDUCTION : 0;
+  const deductionTotal = deductionsAt(totalIncome);
+  const tax = incomeTax(totalIncome - deductionTotal);
+  const prepaid = statements.withholdingTotal + yearSettings.salaryWithholding;
+  const difference = tax.total - prepaid;
+  // 納める税金は100円未満切捨て、還付は1円単位
+  const payable = difference > 0 ? Math.floor(difference / 100) * 100 : 0;
+  const refund = difference < 0 ? -difference : 0;
+
+  // 所得税がかからない合計所得の上限（課税所得が1,000円未満）
+  let low = 0;
+  let high = 30_000_000;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (mid - deductionsAt(mid) < 1_000) low = mid;
+    else high = mid - 1;
+  }
+  const incomeTaxZeroLimit = low;
+
+  const remaining = (limit: number) =>
+    remainingSalesForIncomeLimit({
+      incomeBeforeBlue,
+      blue: blueMax,
+      otherIncome: salaryInc,
+      limit,
+    });
+
+  const dependentLimit = dependentIncomeLimit(year);
+  const specificFullLimit = 850_000; // 特定親族特別控除が63万円のままの上限
+  const specificEndLimit = 1_230_000;
+
+  const socialLimit = socialInsuranceIncomeLimit(year, profile.age19to22);
+  const socialBase =
+    profile.socialInsuranceBasis === "revenue"
+      ? statements.revenueTotal + yearSettings.salary
+      : statements.revenueTotal - statements.expenseTotal + yearSettings.salary;
+
+  return {
+    blueMax,
+    blueApplied,
+    businessIncome,
+    salaryIncome: salaryInc,
+    totalIncome,
+    basicDeduction: basic,
+    studentDeduction,
+    deductionTotal,
+    tax,
+    prepaid,
+    payable,
+    refund,
+    lines: {
+      dependent: {
+        limit: dependentLimit,
+        remainingSales: remaining(dependentLimit),
+      },
+      specificFull: {
+        limit: specificFullLimit,
+        remainingSales: remaining(specificFullLimit),
+      },
+      specificEnd: {
+        limit: specificEndLimit,
+        remainingSales: remaining(specificEndLimit),
+        parentDeduction: specificRelativeDeduction(totalIncome),
+      },
+      incomeTaxZero: {
+        limit: incomeTaxZeroLimit,
+        remainingSales: remaining(incomeTaxZeroLimit),
+      },
+      socialInsurance: {
+        limit: socialLimit,
+        base: socialBase,
+        // 「未満」なので上限ちょうどは含まない
+        remainingSales: socialLimit - 1 - socialBase,
+      },
+    },
+  };
 }

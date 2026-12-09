@@ -1,40 +1,69 @@
 import {
-  buildJournalEntries,
   createId,
-  type OnboardingSettings,
-  type PresetType,
+  DEFAULT_PROFILE,
+  DEFAULT_YEAR_SETTINGS,
+  type JournalEntry,
+  type ProfileSettings,
+  type TransactionKind,
   type TransactionWithEntries,
+  type YearSettings,
 } from "@/lib/accounting";
-
-type SaveTransactionInput = {
-  date: string;
-  presetType: PresetType;
-  description: string;
-  inputAmount: number;
-  fiscalYear: number;
-};
-
-const settingsKey = "onboarding-settings";
+import type { FixedAsset } from "@/lib/depreciation";
 
 function getDb() {
   if (typeof window === "undefined" || !window.db) {
     throw new Error(
-      "window.db が見つかりません。Electron preload で SQLite IPC API を公開してください。",
+      "保存先に接続できません。ブラウザではなくアプリ（Electron）から開いてください。",
     );
   }
 
   return window.db;
 }
 
-export async function loadSettings() {
-  const value = await getDb().getSetting(settingsKey);
-  if (!value) return null;
-
-  return JSON.parse(value) as OnboardingSettings;
+export function isDesktopApp() {
+  return typeof window !== "undefined" && Boolean(window.db);
 }
 
-export async function saveSettings(settings: OnboardingSettings) {
-  await getDb().setSetting(settingsKey, JSON.stringify(settings));
+async function readJson<T>(key: string): Promise<T | null> {
+  const value = await getDb().getSetting(key);
+  if (!value) return null;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return null;
+  }
+}
+
+export async function loadProfile() {
+  const stored = await readJson<Partial<ProfileSettings>>("profile");
+  return stored ? { ...DEFAULT_PROFILE, ...stored } : null;
+}
+
+export async function saveProfile(profile: ProfileSettings) {
+  await getDb().setSetting("profile", JSON.stringify(profile));
+}
+
+export async function loadYearSettings(year: number): Promise<YearSettings> {
+  const stored = await readJson<Partial<YearSettings>>(`year:${year}`);
+  return { ...DEFAULT_YEAR_SETTINGS, ...stored, openingBalances: { ...stored?.openingBalances } };
+}
+
+export async function saveYearSettings(year: number, settings: YearSettings) {
+  await getDb().setSetting(`year:${year}`, JSON.stringify(settings));
+}
+
+// 取引先ごとに、前回の源泉徴収の有無と入金先を覚えておく
+export type CounterpartyMemory = Record<
+  string,
+  { withholding: boolean; depositAccount: string }
+>;
+
+export async function loadCounterparties() {
+  return (await readJson<CounterpartyMemory>("counterparties")) ?? {};
+}
+
+export async function saveCounterparties(memory: CounterpartyMemory) {
+  await getDb().setSetting("counterparties", JSON.stringify(memory));
 }
 
 export async function loadTransactions(fiscalYear: number) {
@@ -45,13 +74,22 @@ export async function loadTransactions(fiscalYear: number) {
   return transactions.sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export async function saveTransaction(input: SaveTransactionInput) {
+export async function loadYears() {
+  return getDb().getYears();
+}
+
+export async function saveTransaction(input: {
+  date: string;
+  kind: TransactionKind;
+  description: string;
+  inputAmount: number;
+  counterparty?: string;
+  withholding?: number;
+  meta?: Record<string, unknown>;
+  entries: JournalEntry[];
+}) {
   const transactionId = createId();
-  const journalEntries = buildJournalEntries(
-    input.presetType,
-    input.inputAmount,
-    input.description,
-  ).map((entry) => ({
+  const journalEntries = input.entries.map((entry) => ({
     ...entry,
     id: createId(),
     transaction_id: transactionId,
@@ -61,10 +99,13 @@ export async function saveTransaction(input: SaveTransactionInput) {
     {
       id: transactionId,
       date: input.date,
-      preset_type: input.presetType,
-      description: input.description,
+      preset_type: input.kind,
+      description: input.description || null,
       input_amount: input.inputAmount,
-      fiscal_year: input.fiscalYear,
+      fiscal_year: Number(input.date.slice(0, 4)),
+      counterparty: input.counterparty || null,
+      withholding: input.withholding ?? 0,
+      meta: input.meta ? JSON.stringify(input.meta) : null,
       created_at: new Date().toISOString(),
     },
     journalEntries,
@@ -73,4 +114,43 @@ export async function saveTransaction(input: SaveTransactionInput) {
 
 export async function deleteTransaction(id: string) {
   await getDb().deleteTransaction(id);
+}
+
+export async function loadAssets() {
+  return (await getDb().getAssets()) as FixedAsset[];
+}
+
+export async function saveAsset(asset: FixedAsset) {
+  await getDb().saveAsset(asset);
+}
+
+export async function deleteAsset(id: string) {
+  await getDb().deleteAsset(id);
+}
+
+export async function exportBackup() {
+  return getDb().exportBackup();
+}
+
+export async function importBackup() {
+  return getDb().importBackup();
+}
+
+export async function saveTextFile(name: string, content: string) {
+  if (window.files) return window.files.saveText(name, content);
+
+  // ブラウザで開いているときはダウンロードにする
+  const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+  return name;
+}
+
+export async function printToPdf(name: string) {
+  if (window.files) return window.files.printToPdf(name);
+  window.print();
+  return null;
 }
