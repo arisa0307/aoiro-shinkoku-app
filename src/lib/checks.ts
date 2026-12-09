@@ -145,8 +145,8 @@ export function preFilingChecks({
     items.push({
       id: "student-limit",
       level: "info",
-      title: "合計所得が85万円を超えたため、勤労学生控除は使えません",
-      detail: "合計所得が85万円以下の年だけ使えます。",
+      title: "合計所得が勤労学生控除の上限を超えたため、この年は使えません",
+      detail: `勤労学生控除は、合計所得が${year >= 2026 ? "89" : year === 2025 ? "85" : "75"}万円以下の年だけ使えます。`,
       tab: "tax",
     });
   }
@@ -166,7 +166,7 @@ export function preFilingChecks({
 
   if (profile.showDependentBars) {
     const { lines } = tax;
-    const dependentLine = profile.age19to22 ? lines.specificEnd : lines.dependent;
+    const dependentLine = tax.age.is19to22 ? lines.specificEnd : lines.dependent;
     if (tax.totalIncome > dependentLine.limit) {
       items.push({
         id: "over-dependent",

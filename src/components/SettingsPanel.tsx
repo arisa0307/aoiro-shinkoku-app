@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { OPENING_BALANCE_ACCOUNTS } from "@/lib/accounts";
-import { toInt, type ProfileSettings, type YearSettings } from "@/lib/accounting";
+import { ageStatus, toInt, type ProfileSettings, type YearSettings } from "@/lib/accounting";
 import { exportBackup, importBackup } from "@/lib/storage";
 import type { BlueDeductionType } from "@/lib/tax";
 import { Card, Field, inputClass, MoneyInput, Note, PrimaryButton, Toggle } from "./ui";
@@ -10,11 +10,14 @@ import { Card, Field, inputClass, MoneyInput, Note, PrimaryButton, Toggle } from
 export function ProfileFields({
   profile,
   onChange,
+  year = profile.currentYear,
 }: {
   profile: ProfileSettings;
   onChange: (profile: ProfileSettings) => void;
+  year?: number;
 }) {
   const update = (patch: Partial<ProfileSettings>) => onChange({ ...profile, ...patch });
+  const age = ageStatus(profile, year);
 
   return (
     <div className="space-y-4">
@@ -35,11 +38,34 @@ export function ProfileFields({
           <option value={10}>簡易な帳簿（10万円）</option>
         </select>
       </Field>
+      <Field
+        label="生年月日"
+        hint={
+          age.age === null
+            ? "年齢で変わる基準（親の扶養の種類、社会保険の扶養の上限）を自動で判定します。"
+            : `${year}年12月31日時点で${age.age}歳。${
+                age.is19to22
+                  ? "19歳以上23歳未満の基準（特定扶養・特定親族特別控除、社会保険の扶養150万円未満）を使います。"
+                  : age.under16
+                    ? "16歳未満は親の扶養控除の対象外です。"
+                    : "一般の扶養の基準（社会保険の扶養130万円未満）を使います。"
+              }`
+        }
+      >
+        <input
+          className={inputClass}
+          type="date"
+          value={profile.birthDate}
+          onChange={(event) => update({ birthDate: event.target.value })}
+        />
+      </Field>
       <Toggle
         checked={profile.isStudent}
         onChange={(isStudent) => update({ isStudent })}
-        label="学生（勤労学生控除を使う）"
-        hint="合計所得85万円以下で、仕事以外の所得が10万円以下なら27万円の控除を受けられます。年末調整されていない場合は確定申告で申請します。"
+        label="学生（大学・短大・大学院・高専・高校・専修学校など）"
+        hint={`勤労学生控除（27万円）を自動で計算します。年齢の制限はなく、その年の12月31日に学生で、合計所得が${
+          year >= 2026 ? "89" : year === 2025 ? "85" : "75"
+        }万円以下、仕事以外の所得が10万円以下なら使えます。専修学校・各種学校などは学校の証明書が必要です。`}
       />
       <Toggle
         checked={profile.showDependentBars}
@@ -49,12 +75,14 @@ export function ProfileFields({
       />
       {profile.showDependentBars && (
         <>
-          <Toggle
-            checked={profile.age19to22}
-            onChange={(age19to22) => update({ age19to22 })}
-            label="その年の12月31日時点で19歳以上23歳未満"
-            hint="特定親族特別控除（合計所得123万円まで）と、社会保険の扶養150万円未満の基準を使います。"
-          />
+          {!profile.birthDate && (
+            <Toggle
+              checked={profile.age19to22}
+              onChange={(age19to22) => update({ age19to22 })}
+              label="その年の12月31日時点で19歳以上23歳未満"
+              hint="生年月日を入れると自動で判定します。"
+            />
+          )}
           <Field
             label="社会保険の扶養の判定方法"
             hint="親の加入先（協会けんぽ・健康保険組合・共済組合など）で違います。わからなければ加入先に確認してください。"
@@ -187,7 +215,7 @@ export default function SettingsPanel({
   return (
     <div className="grid gap-6 lg:grid-cols-2">
       <Card title="申告の基本設定">
-        <ProfileFields profile={draftProfile} onChange={setDraftProfile} />
+        <ProfileFields profile={draftProfile} onChange={setDraftProfile} year={year} />
         <div className="mt-5">
           <PrimaryButton tone="slate" onClick={() => onProfileSave(draftProfile)}>
             基本設定を保存

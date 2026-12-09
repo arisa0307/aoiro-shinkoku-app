@@ -272,7 +272,7 @@ export default function FilingPanel({
         <Step number={++step} title="青色申告特別控除">
           {profile.blueDeductionType === 10
             ? "10万円の控除を選びます。"
-            : "「65万円（e-Taxで提出する）」を選びます。"}
+            : `「${tax.blueMax / 10_000}万円」の控除を選びます（e-Taxで提出する場合）。`}
           <Item label="青色申告特別控除前の所得金額" value={statements.incomeBeforeBlue} />
           <Item label="青色申告特別控除額" value={tax.blueApplied} note="所得が控除額より少ないときは所得と同じ額になります" />
           <Item label="所得金額" value={tax.businessIncome} />

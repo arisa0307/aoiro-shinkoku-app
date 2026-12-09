@@ -6,6 +6,7 @@ import {
   type FixedAsset,
 } from "@/lib/depreciation";
 import {
+  ageAtYearEnd,
   basicDeduction,
   blueDeductionAmount,
   dependentIncomeLimit,
@@ -55,7 +56,8 @@ export type ProfileSettings = {
   currentYear: number;
   blueDeductionType: BlueDeductionType;
   showDependentBars: boolean;
-  age19to22: boolean;
+  birthDate: string; // 生年月日（YYYY-MM-DD）。年齢の基準を自動で判定する
+  age19to22: boolean; // 生年月日が未入力のときだけ使う（旧設定）
   isStudent: boolean;
   socialInsuranceBasis: "revenue" | "income";
 };
@@ -76,6 +78,7 @@ export const DEFAULT_PROFILE: ProfileSettings = {
   currentYear: new Date().getFullYear(),
   blueDeductionType: 65,
   showDependentBars: false,
+  birthDate: "",
   age19to22: false,
   isStudent: false,
   socialInsuranceBasis: "income",
@@ -510,6 +513,20 @@ export function remainingSalaryForIncomeLimit({
   return low;
 }
 
+// ---------- 年齢による基準 ----------
+
+export type AgeStatus = {
+  age: number | null; // 12月31日時点の年齢（生年月日が未入力なら null）
+  is19to22: boolean; // 特定扶養・特定親族、社会保険の150万円の対象
+  under16: boolean; // 親の扶養控除の対象外（年少扶養親族）
+};
+
+export function ageStatus(profile: ProfileSettings, year: number): AgeStatus {
+  const age = profile.birthDate ? ageAtYearEnd(profile.birthDate, year) : null;
+  if (age === null) return { age: null, is19to22: profile.age19to22, under16: false };
+  return { age, is19to22: age >= 19 && age < 23, under16: age < 16 };
+}
+
 // ---------- 所得税と扶養 ----------
 
 // 事業所得（青色申告特別控除後）
@@ -548,6 +565,7 @@ export function calculateTax({
   profile: ProfileSettings;
   yearSettings: YearSettings;
 }) {
+  const age = ageStatus(profile, year);
   const blueMax = blueDeductionAmount(profile.blueDeductionType, year);
   const incomeBeforeBlue = statements.incomeBeforeBlue;
   const blueApplied = incomeBeforeBlue > 0 ? Math.min(blueMax, incomeBeforeBlue) : 0;
@@ -604,7 +622,7 @@ export function calculateTax({
   const specificFullLimit = 850_000; // 特定親族特別控除が63万円のままの上限
   const specificEndLimit = 1_230_000;
 
-  const socialLimit = socialInsuranceIncomeLimit(year, profile.age19to22);
+  const socialLimit = socialInsuranceIncomeLimit(year, age.is19to22);
   const socialBase =
     profile.socialInsuranceBasis === "revenue"
       ? statements.revenueTotal + salary.annual + salary.commuteAnnual
@@ -614,6 +632,7 @@ export function calculateTax({
         salary.commuteAnnual;
 
   return {
+    age,
     blueMax,
     blueApplied,
     businessIncome,
@@ -642,7 +661,7 @@ export function calculateTax({
         limit: specificEndLimit,
         remainingSales: remaining(specificEndLimit),
         remainingSalary: remainingSalary(specificEndLimit),
-        parentDeduction: specificRelativeDeduction(totalIncome),
+        parentDeduction: specificRelativeDeduction(year, totalIncome),
       },
       incomeTaxZero: {
         limit: incomeTaxZeroLimit,

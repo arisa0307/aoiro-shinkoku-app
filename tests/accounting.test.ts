@@ -41,28 +41,38 @@ test("振込額から請求額を逆算", () => {
   }
 });
 
-test("基礎控除（令和7年改正）", () => {
+test("基礎控除（令和7年・令和8年改正）", () => {
   assert.equal(basicDeduction(2024, 1_000_000), 480_000);
   assert.equal(basicDeduction(2025, 1_320_000), 950_000);
   assert.equal(basicDeduction(2025, 1_320_001), 880_000);
-  assert.equal(basicDeduction(2026, 5_000_000), 630_000);
-  assert.equal(basicDeduction(2027, 2_000_000), 580_000);
-  assert.equal(basicDeduction(2027, 1_000_000), 950_000);
+  assert.equal(basicDeduction(2025, 5_000_000), 630_000);
+  assert.equal(basicDeduction(2026, 1_000_000), 1_040_000);
+  assert.equal(basicDeduction(2026, 4_890_000), 1_040_000);
+  assert.equal(basicDeduction(2026, 5_000_000), 670_000);
+  assert.equal(basicDeduction(2027, 7_000_000), 620_000);
 });
 
-test("給与所得（給与収入123万円→58万円、150万円→85万円）", () => {
+test("給与所得（令和7年：123万円→58万円、令和8年：136万円→62万円、178万円→104万円）", () => {
   assert.equal(salaryIncome(2025, 1_230_000), 580_000);
   assert.equal(salaryIncome(2025, 1_500_000), 850_000);
   assert.equal(salaryIncome(2025, 600_000), 0);
   assert.equal(salaryIncome(2024, 1_030_000), 480_000);
+  assert.equal(salaryIncome(2026, 1_360_000), 620_000);
+  assert.equal(salaryIncome(2026, 1_780_000), 1_040_000);
+  assert.equal(salaryIncome(2026, 2_200_000), 1_460_000);
+  assert.equal(salaryIncome(2026, 3_000_000), 2_020_000);
+  assert.equal(salaryIncome(2028, 1_000_000), 310_000);
 });
 
 test("特定親族特別控除・社保の扶養", () => {
-  assert.equal(specificRelativeDeduction(580_000), 0);
-  assert.equal(specificRelativeDeduction(850_000), 630_000);
-  assert.equal(specificRelativeDeduction(900_000), 610_000);
-  assert.equal(specificRelativeDeduction(1_230_000), 30_000);
-  assert.equal(specificRelativeDeduction(1_230_001), 0);
+  assert.equal(specificRelativeDeduction(2025, 580_000), 0);
+  assert.equal(specificRelativeDeduction(2025, 600_000), 630_000);
+  assert.equal(specificRelativeDeduction(2026, 600_000), 0);
+  assert.equal(specificRelativeDeduction(2026, 620_001), 630_000);
+  assert.equal(specificRelativeDeduction(2026, 850_000), 630_000);
+  assert.equal(specificRelativeDeduction(2026, 900_000), 610_000);
+  assert.equal(specificRelativeDeduction(2026, 1_230_000), 30_000);
+  assert.equal(specificRelativeDeduction(2026, 1_230_001), 0);
   assert.equal(socialInsuranceIncomeLimit(2026, true), 1_500_000);
   assert.equal(socialInsuranceIncomeLimit(2026, false), 1_300_000);
 });
@@ -302,9 +312,9 @@ test("貸借対照表が一致し、税額と扶養ラインが出る", () => {
   assert.equal(tax.totalIncome, 225_000);
   assert.equal(tax.tax.total, 0);
   assert.equal(tax.refund, 102_100);
-  // 合計所得58万円まで：事業所得あと355,000円 → 売上もあと355,000円
-  assert.equal(tax.lines.dependent.remainingSales, 355_000);
-  assert.equal(tax.lines.incomeTaxZero.limit, 950_999);
+  // 合計所得62万円まで：事業所得あと395,000円 → 売上もあと395,000円
+  assert.equal(tax.lines.dependent.remainingSales, 395_000);
+  assert.equal(tax.lines.incomeTaxZero.limit, 1_040_999);
   // 社保（所得で判定）：150万円未満 → 1,499,999 − 875,000
   assert.equal(tax.lines.socialInsurance.remainingSales, 624_999);
 });
@@ -415,19 +425,19 @@ test("給与の見込みと、バイト代で増やせる額", async () => {
     projectSalary({ ...DEFAULT_YEAR_SETTINGS, salary: 700_000, salaryMonths: months }).annual,
     700_000,
   );
-  // 事業所得0、給与0 → 合計所得58万円まで：給与は123万円まで
+  // 2026年：事業所得0、給与0 → 合計所得62万円まで：給与は136万円まで
   assert.equal(
-    remainingSalaryForIncomeLimit({ year: 2026, salary: 0, businessIncome: 0, limit: 580_000 }),
-    1_230_000,
+    remainingSalaryForIncomeLimit({ year: 2026, salary: 0, businessIncome: 0, limit: 620_000 }),
+    1_360_000,
   );
-  // 事業所得30万円、給与50万円 → 給与所得は28万円まで → 給与93万円 → あと43万円
+  // 事業所得30万円、給与50万円 → 給与所得は32万円まで → 給与106万円 → あと56万円
   assert.equal(
-    remainingSalaryForIncomeLimit({ year: 2026, salary: 500_000, businessIncome: 300_000, limit: 580_000 }),
-    430_000,
+    remainingSalaryForIncomeLimit({ year: 2026, salary: 500_000, businessIncome: 300_000, limit: 620_000 }),
+    560_000,
   );
   // 事業所得だけで超えていれば null
   assert.equal(
-    remainingSalaryForIncomeLimit({ year: 2026, salary: 0, businessIncome: 600_000, limit: 580_000 }),
+    remainingSalaryForIncomeLimit({ year: 2026, salary: 0, businessIncome: 700_000, limit: 620_000 }),
     null,
   );
 });
@@ -464,4 +474,36 @@ test("申告前チェックと支払者ごとの源泉徴収", async () => {
   assert.deepEqual(withholdingByPayer(transactions), [
     { name: "A社", gross: 100_000, withholding: 10_210 },
   ]);
+});
+
+test("12月31日時点の年齢と、年齢による基準", async () => {
+  const { ageAtYearEnd } = await import("../src/lib/tax");
+  const { ageStatus } = await import("../src/lib/accounting");
+  // 令和8年分の19歳以上23歳未満は、平成16年1月2日〜平成20年1月1日生まれ
+  assert.equal(ageAtYearEnd("2004-01-02", 2026), 22);
+  assert.equal(ageAtYearEnd("2004-01-01", 2026), 23);
+  assert.equal(ageAtYearEnd("2008-01-01", 2026), 19);
+  assert.equal(ageAtYearEnd("2008-01-02", 2026), 18);
+  assert.equal(ageStatus({ ...DEFAULT_PROFILE, birthDate: "2004-01-02" }, 2026).is19to22, true);
+  assert.equal(ageStatus({ ...DEFAULT_PROFILE, birthDate: "2001-06-01" }, 2026).is19to22, false);
+  // 生年月日が未入力なら旧設定を使う
+  assert.equal(ageStatus({ ...DEFAULT_PROFILE, age19to22: true }, 2026).is19to22, true);
+  // 年齢が23歳以上なら社会保険の上限は130万円
+  const statements = calculateStatements({ transactions: [], assets: [], year: 2026, openingBalances: {} });
+  const tax = calculateTax({
+    year: 2026,
+    statements,
+    profile: { ...DEFAULT_PROFILE, birthDate: "2001-06-01", age19to22: true },
+    yearSettings: DEFAULT_YEAR_SETTINGS,
+  });
+  assert.equal(tax.lines.socialInsurance.limit, 1_300_000);
+});
+
+test("勤労学生控除の所得要件（令和8年分は89万円以下、年齢の制限なし）", () => {
+  const statements = calculateStatements({ transactions: [], assets: [], year: 2026, openingBalances: {} });
+  const student = { ...DEFAULT_PROFILE, isStudent: true, birthDate: "2001-06-01" };
+  const at = (salary: number) =>
+    calculateTax({ year: 2026, statements, profile: student, yearSettings: { ...DEFAULT_YEAR_SETTINGS, salary } });
+  assert.equal(at(1_630_000).studentDeduction, 270_000); // 給与所得89万円
+  assert.equal(at(1_640_000).studentDeduction, 0);
 });

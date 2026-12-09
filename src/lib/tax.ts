@@ -1,6 +1,9 @@
 // 所得税・扶養の判定に使う数字。年分ごとに変わるものは関数で年を受け取る。
-// 根拠：令和7年度税制改正（基礎控除の見直し、給与所得控除の最低保障額の引上げ、
+// 根拠：令和7年度税制改正（基礎控除の見直し、給与所得控除の最低保障額65万円、
 // 扶養親族の所得要件58万円、特定親族特別控除の創設）、
+// 令和8年度税制改正（基礎控除の本則62万円と令和8・9年分の上乗せで最大104万円、
+// 給与所得控除の最低保障額69万円と令和8・9年分の特例で74万円、扶養親族の所得要件62万円、
+// 勤労学生の所得要件89万円）、
 // 19歳以上23歳未満の被扶養者の年間収入要件150万円（令和7年10月1日以降の認定）。
 
 // 青色申告特別控除の選び方
@@ -20,66 +23,78 @@ export function blueDeductionAmount(type: BlueDeductionType, year: number) {
 }
 
 // 基礎控除（所得税）
+// 令和10年分（2028年）以降の上乗せはまだ決まっていないため、令和8・9年分の表を使う
 export function basicDeduction(year: number, totalIncome: number) {
-  if (year <= 2024) {
-    if (totalIncome <= 24_000_000) return 480_000;
-    if (totalIncome <= 24_500_000) return 320_000;
-    if (totalIncome <= 25_000_000) return 160_000;
+  const tail = (income: number) => {
+    if (income <= 24_000_000) return 480_000;
+    if (income <= 24_500_000) return 320_000;
+    if (income <= 25_000_000) return 160_000;
     return 0;
-  }
+  };
 
-  if (totalIncome <= 1_320_000) return 950_000;
+  if (year <= 2024) return tail(totalIncome);
 
-  if (year <= 2026) {
+  if (year === 2025) {
+    if (totalIncome <= 1_320_000) return 950_000;
     if (totalIncome <= 3_360_000) return 880_000;
     if (totalIncome <= 4_890_000) return 680_000;
     if (totalIncome <= 6_550_000) return 630_000;
+    if (totalIncome <= 23_500_000) return 580_000;
+    return tail(totalIncome);
   }
 
-  if (totalIncome <= 23_500_000) return 580_000;
-  if (totalIncome <= 24_000_000) return 480_000;
-  if (totalIncome <= 24_500_000) return 320_000;
-  if (totalIncome <= 25_000_000) return 160_000;
-  return 0;
+  if (totalIncome <= 4_890_000) return 1_040_000;
+  if (totalIncome <= 6_550_000) return 670_000;
+  if (totalIncome <= 23_500_000) return 620_000;
+  return tail(totalIncome);
+}
+
+// 基準がまだ決まっていない年分か
+export function isProvisionalYear(year: number) {
+  return year >= 2028;
+}
+
+// 給与所得控除の最低保障額
+export function salaryDeductionMinimum(year: number) {
+  if (year <= 2024) return 550_000;
+  if (year === 2025) return 650_000;
+  if (year <= 2027) return 740_000; // 本則69万円＋令和8・9年分の特例5万円
+  return 690_000;
 }
 
 // 給与所得控除後の金額（概算。660万円未満の実際の計算は所得税法別表第五の表で行う）
 export function salaryIncome(year: number, salary: number) {
   if (salary <= 0) return 0;
 
-  let deduction: number;
-  if (year >= 2025) {
-    if (salary <= 1_900_000) deduction = 650_000;
-    else if (salary <= 3_600_000) deduction = salary * 0.3 + 80_000;
-    else if (salary <= 6_600_000) deduction = salary * 0.2 + 440_000;
-    else if (salary <= 8_500_000) deduction = salary * 0.1 + 1_100_000;
-    else deduction = 1_950_000;
-  } else {
-    if (salary <= 1_625_000) deduction = 550_000;
-    else if (salary <= 1_800_000) deduction = salary * 0.4 - 100_000;
-    else if (salary <= 3_600_000) deduction = salary * 0.3 + 80_000;
-    else if (salary <= 6_600_000) deduction = salary * 0.2 + 440_000;
-    else if (salary <= 8_500_000) deduction = salary * 0.1 + 1_100_000;
-    else deduction = 1_950_000;
-  }
+  let formula: number;
+  if (year <= 2024 && salary <= 1_800_000) formula = salary * 0.4 - 100_000;
+  else if (salary <= 3_600_000) formula = salary * 0.3 + 80_000;
+  else if (salary <= 6_600_000) formula = salary * 0.2 + 440_000;
+  else if (salary <= 8_500_000) formula = salary * 0.1 + 1_100_000;
+  else formula = 1_950_000;
 
+  const deduction = Math.min(1_950_000, Math.max(salaryDeductionMinimum(year), formula));
   return Math.max(0, Math.floor(salary - deduction));
 }
 
 // 勤労学生控除（所得税）
 export const WORKING_STUDENT_DEDUCTION = 270_000;
 export function workingStudentIncomeLimit(year: number) {
-  return year >= 2025 ? 850_000 : 750_000;
+  if (year >= 2026) return 890_000;
+  if (year === 2025) return 850_000;
+  return 750_000;
 }
 
 // 親の扶養控除の対象になる合計所得の上限
 export function dependentIncomeLimit(year: number) {
-  return year >= 2025 ? 580_000 : 480_000;
+  if (year >= 2026) return 620_000;
+  if (year === 2025) return 580_000;
+  return 480_000;
 }
 
-// 特定親族特別控除（19歳以上23歳未満、合計所得58万円超123万円以下）
+// 特定親族特別控除（19歳以上23歳未満、合計所得が扶養の上限超123万円以下）
 // 親が受けられる控除額（所得税）
-export function specificRelativeDeduction(totalIncome: number) {
+export function specificRelativeDeduction(year: number, totalIncome: number) {
   const table: [number, number][] = [
     [850_000, 630_000],
     [900_000, 610_000],
@@ -91,7 +106,7 @@ export function specificRelativeDeduction(totalIncome: number) {
     [1_200_000, 60_000],
     [1_230_000, 30_000],
   ];
-  if (totalIncome <= 580_000) return 0;
+  if (year < 2025 || totalIncome <= dependentIncomeLimit(year)) return 0;
   for (const [limit, amount] of table) {
     if (totalIncome <= limit) return amount;
   }
@@ -165,4 +180,13 @@ export function grossFromNet(net: number) {
   }
 
   return best;
+}
+
+// その年の12月31日時点の年齢
+// 年齢は誕生日の前日に1つ増えるため、翌年1月1日時点のふつうの数え方と同じになる
+export function ageAtYearEnd(birthDate: string, year: number) {
+  const [birthYear, birthMonth, birthDay] = birthDate.split("-").map(Number);
+  if (!birthYear || !birthMonth || !birthDay) return null;
+  const bornOnNewYearsDay = birthMonth === 1 && birthDay === 1;
+  return year + 1 - birthYear - (bornOnNewYearsDay ? 0 : 1);
 }

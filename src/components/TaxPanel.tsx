@@ -1,6 +1,7 @@
 "use client";
 
 import { manYen, yen, type ProfileSettings, type TaxSummary } from "@/lib/accounting";
+import { salaryDeductionMinimum } from "@/lib/tax";
 import { Note } from "./ui";
 
 function amountText(remaining: number | null) {
@@ -113,13 +114,21 @@ export default function TaxPanel({
         <section className="space-y-4">
           <h3 className="text-lg font-bold">扶養・税金のライン</h3>
           <div className="grid gap-4 lg:grid-cols-3">
-            {profile.age19to22 ? (
+            {tax.age.under16 ? (
+              <LineCard
+                title="親の扶養控除"
+                limitLabel="16歳未満"
+                remainingSales={lines.dependent.remainingSales}
+                remainingSalary={lines.dependent.remainingSalary}
+                description="16歳未満は親の所得税の扶養控除の対象外です（住民税の判定には関わります）。表示は合計所得の上限までの目安です。"
+              />
+            ) : tax.age.is19to22 ? (
               <LineCard
                 title="親の所得税の控除が減らないライン"
                 limitLabel="合計所得85万円以下"
                 remainingSales={lines.specificFull.remainingSales}
                 remainingSalary={lines.specificFull.remainingSalary}
-                description={`58万円までは扶養控除、85万円までは特定親族特別控除で、親は63万円の控除を受けられます。85万円を超えると段階的に減り、123万円を超えるとゼロになります。今の見込みでは${
+                description={`${manYen(lines.dependent.limit)}までは扶養控除、85万円までは特定親族特別控除で、親は63万円の控除を受けられます。85万円を超えると段階的に減り、123万円を超えるとゼロになります。今の見込みでは${
                   tax.totalIncome <= lines.dependent.limit
                     ? "扶養控除の対象です"
                     : tax.totalIncome <= lines.specificEnd.limit
@@ -154,7 +163,7 @@ export default function TaxPanel({
             />
           </div>
           <p className="text-xs leading-5 text-slate-500">
-            税金のラインでは、給与に給与所得控除（{year >= 2025 ? "最低65万円" : "最低55万円"}）があるため、同じ額を稼いでも業務委託の売上とバイト代で「あといくら」が変わります。
+            税金のラインでは、給与に給与所得控除（最低{manYen(salaryDeductionMinimum(year))}）があるため、同じ額を稼いでも業務委託の売上とバイト代で「あといくら」が変わります。
             業務委託の売上は、青色申告特別控除を使い切るまでは所得が増えません。
           </p>
 
@@ -164,7 +173,7 @@ export default function TaxPanel({
               判定するのは、親が加入している健康保険（協会けんぽ・健康保険組合・共済組合など）です。
               税金とちがって1月〜12月の合計ではなく、扶養に入るときや毎年の確認のときに「これから1年間の収入の見込み」で判定します。
               基準は年間{manYen(socialLimit)}未満で、月額にすると約{yen(Math.floor(socialLimit / 12))}以下が目安です
-              {profile.age19to22 ? "（19歳以上23歳未満は150万円未満）" : ""}。
+              {tax.age.is19to22 ? "（19歳以上23歳未満の基準）" : ""}。
             </p>
             <p className="mt-3 font-semibold text-slate-950">給与（バイト代）だけの人</p>
             <p>
@@ -184,13 +193,17 @@ export default function TaxPanel({
             </p>
           </section>
 
-          {year >= 2025 && (
-            <Note tone="amber">
-              {year}年分は令和7年度税制改正後の基準です（扶養控除の所得要件58万円、基礎控除の引上げ
-              {profile.age19to22 && "、特定親族特別控除、19歳以上23歳未満の社会保険の扶養150万円未満"}
-              ）。年齢は{year}年12月31日時点で判定します。
-            </Note>
-          )}
+          <Note tone="amber">
+            {year}年分の基準で計算しています
+            {year >= 2026
+              ? "（令和8年度税制改正：基礎控除は合計所得489万円以下で104万円、給与所得控除の最低74万円、扶養の所得要件62万円、勤労学生の所得要件89万円）"
+              : year === 2025
+                ? "（令和7年度税制改正：扶養の所得要件58万円、基礎控除の引上げ、特定親族特別控除の創設）"
+                : ""}
+            。年齢は{year}年12月31日時点で判定します
+            {tax.age.age !== null ? `（${tax.age.age}歳）` : "（生年月日を設定タブで入れると自動で判定します）"}。
+            {year >= 2028 && "2028年分以降の基準はまだ決まっていないため、2026・2027年分の基準で仮に計算しています。"}
+          </Note>
         </section>
       ) : (
         <Note>
